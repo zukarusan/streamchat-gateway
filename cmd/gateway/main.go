@@ -116,6 +116,7 @@ func run(cfgPath string, logger *slog.Logger) error {
 			}
 		},
 	})
+	rtCfg.SetConfigPath(cfgPath)
 
 	factory := func(connCtx context.Context, platform chat.Platform, target string) (chat.Adapter, error) {
 		switch platform {
