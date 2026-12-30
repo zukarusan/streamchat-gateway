@@ -149,7 +149,9 @@ func (s *innerTubeStrategy) bootstrap(ctx context.Context, videoID string) (apiK
 		clientVer = verMatch[1]
 	}
 
-	if m := reContinuation.FindStringSubmatch(body); len(m) >= 2 {
+	if c := extractAllChatContinuation(body); c != "" {
+		continuation = c
+	} else if m := reContinuation.FindStringSubmatch(body); len(m) >= 2 {
 		continuation = m[1]
 	} else if m := reAnyContinuaton.FindStringSubmatch(body); len(m) >= 2 {
 		continuation = m[1]
@@ -240,6 +242,7 @@ type innerTubeResponse struct {
 type innerTubeContinuation struct {
 	Invalidation *continuationData `json:"invalidationContinuationData"`
 	Timed        *continuationData `json:"timedContinuationData"`
+	Reload       *continuationData `json:"reloadContinuationData"`
 }
 
 type continuationData struct {
@@ -298,6 +301,91 @@ type runsObj struct {
 	} `json:"runs"`
 }
 
+func extractAllChatContinuation(body string) string {
+	searchFrom := 0
+	if idx := strings.Index(body, `"sortFilterSubMenuRenderer"`); idx >= 0 {
+		searchFrom = idx
+	}
+	keyIdx := strings.Index(body[searchFrom:], `"subMenuItems"`)
+	if keyIdx < 0 {
+		return ""
+	}
+	i := searchFrom + keyIdx + len(`"subMenuItems"`)
+	for i < len(body) && (body[i] == ' ' || body[i] == '\t' || body[i] == '\n' || body[i] == '\r') {
+		i++
+	}
+	if i >= len(body) || body[i] != ':' {
+		return ""
+	}
+	i++
+	for i < len(body) && (body[i] == ' ' || body[i] == '\t' || body[i] == '\n' || body[i] == '\r') {
+		i++
+	}
+	arr := extractJSONArray(body[i:])
+	if arr == "" {
+		return ""
+	}
+
+	var items []struct {
+		Title        string `json:"title"`
+		Continuation struct {
+			Reload struct {
+				Continuation string `json:"continuation"`
+			} `json:"reloadContinuationData"`
+		} `json:"continuation"`
+	}
+	if err := json.Unmarshal([]byte(arr), &items); err != nil {
+		return ""
+	}
+	for _, it := range items {
+		if strings.EqualFold(strings.TrimSpace(it.Title), "live chat") && it.Continuation.Reload.Continuation != "" {
+			return it.Continuation.Reload.Continuation
+		}
+	}
+	if len(items) >= 2 && items[1].Continuation.Reload.Continuation != "" {
+		return items[1].Continuation.Reload.Continuation
+	}
+	return ""
+}
+
+func extractJSONArray(s string) string {
+	if len(s) == 0 || s[0] != '[' {
+		return ""
+	}
+	depth := 0
+	inString := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return s[:i+1]
+			}
+		}
+	}
+	return ""
+}
+
 func extractContinuation(list []innerTubeContinuation) (string, time.Duration) {
 	for _, c := range list {
 		if c.Invalidation != nil && c.Invalidation.Continuation != "" {
@@ -305,6 +393,9 @@ func extractContinuation(list []innerTubeContinuation) (string, time.Duration) {
 		}
 		if c.Timed != nil && c.Timed.Continuation != "" {
 			return c.Timed.Continuation, time.Duration(c.Timed.TimeoutMs) * time.Millisecond
+		}
+		if c.Reload != nil && c.Reload.Continuation != "" {
+			return c.Reload.Continuation, time.Duration(c.Reload.TimeoutMs) * time.Millisecond
 		}
 	}
 	return "", 0
