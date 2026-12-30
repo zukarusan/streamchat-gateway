@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/scorfly/gokick"
 
 	"github.com/zukarusan/streamchat-gateway/chat"
@@ -26,9 +25,10 @@ type Config struct {
 }
 
 type Adapter struct {
-	cfg    Config
-	sender *gokick.Client
-	logger *slog.Logger
+	cfg             Config
+	sender          *gokick.Client
+	logger          *slog.Logger
+	allowLoopbackWS bool
 }
 
 func New(cfg Config) (*Adapter, error) {
@@ -87,7 +87,10 @@ func (a *Adapter) Run(ctx context.Context, out chan<- chat.Message) error {
 }
 
 func (a *Adapter) connectAndRead(ctx context.Context, out chan<- chat.Message) error {
-	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, a.cfg.PusherURL, nil)
+	if err := validateWSURL(a.cfg.PusherURL, false, a.allowLoopbackWS); err != nil {
+		return fmt.Errorf("invalid kick pusher ws url: %w", err)
+	}
+	conn, resp, err := safeWSDialer(a.allowLoopbackWS).DialContext(ctx, a.cfg.PusherURL, nil)
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
@@ -95,10 +98,16 @@ func (a *Adapter) connectAndRead(ctx context.Context, out chan<- chat.Message) e
 		return err
 	}
 	defer func() { _ = conn.Close() }()
+	conn.SetReadLimit(maxWSReadBytes)
 
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		<-ctx.Done()
-		_ = conn.Close()
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-done:
+		}
 	}()
 
 	for _, id := range a.cfg.ChatroomIDs {

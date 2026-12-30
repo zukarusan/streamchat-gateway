@@ -247,6 +247,7 @@ func run(cfgPath string, logger *slog.Logger) error {
 		(*mediaHandler.Load()).ServeHTTP(w, r)
 	})
 	httpHandler := httpapi.New(hub, cfg.Server.AdminToken)
+	httpHandler.SetAllowInsecureAdmin(cfg.Server.AllowInsecureAdmin)
 	httpHandler.SetConnectionManager(cm)
 	httpHandler.SetRuntimeConfig(rtCfg)
 	mux.Handle("/", httpHandler.Handler())
@@ -270,6 +271,7 @@ func run(cfgPath string, logger *slog.Logger) error {
 	}
 	grpcSrv := grpc.NewServer()
 	grpcHandler := grpcapi.New(hub, cfg.Server.AdminToken)
+	grpcHandler.SetAllowInsecureAdmin(cfg.Server.AllowInsecureAdmin)
 	grpcHandler.SetConnectionManager(cm)
 	chatv1.RegisterChatGatewayServiceServer(grpcSrv, grpcHandler)
 	reflection.Register(grpcSrv)

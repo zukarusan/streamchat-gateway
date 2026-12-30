@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/zukarusan/streamchat-gateway/adapter/kick"
 	"github.com/zukarusan/streamchat-gateway/chat"
 )
 
@@ -496,9 +496,8 @@ func (m *RuntimeConfigManager) Apply(rawPatch []byte) (RuntimeConfig, error) {
 
 		if patch.Platforms.Kick != nil && patch.Platforms.Kick.PusherURL != nil {
 			if rawURL := next.Platforms.Kick.PusherURL; rawURL != "" {
-				u, err := url.Parse(rawURL)
-				if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" {
-					return RuntimeConfig{}, fmt.Errorf("%w: platforms.kick.pusher_url must be empty or a valid ws/wss URL", chat.ErrInvalidInput)
+				if err := kick.ValidateWSURL(rawURL, false); err != nil {
+					return RuntimeConfig{}, fmt.Errorf("%w: platforms.kick.pusher_url: %v", chat.ErrInvalidInput, err)
 				}
 			}
 		}

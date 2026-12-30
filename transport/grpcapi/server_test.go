@@ -76,6 +76,10 @@ func TestGRPCQueryStreamAndAdminSend(t *testing.T) {
 	if _, err := client.SendChat(ctx, &chatv1.SendChatRequest{Platform: "twitch", Channel: "ch1", Text: "yo"}); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("expected Unauthenticated, got %v", err)
 	}
+	rawTokenCtx := metadata.AppendToOutgoingContext(ctx, "authorization", "secret")
+	if _, err := client.SendChat(rawTokenCtx, &chatv1.SendChatRequest{Platform: "twitch", Channel: "ch1", Text: "yo"}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated without Bearer prefix, got %v", err)
+	}
 	authCtx := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer secret")
 	if _, err := client.SendChat(authCtx, &chatv1.SendChatRequest{Platform: "twitch", Channel: "ch1", Text: "yo"}); err != nil {
 		t.Fatalf("SendChat: %v", err)
@@ -101,8 +105,14 @@ func TestGRPCQueryStreamAndAdminSend(t *testing.T) {
 		t.Fatalf("stream.Recv = %v, %v", got, err)
 	}
 
-	// StartRecording (past window completes immediately) + GetRecording
-	recRes, err := client.StartRecording(ctx, &chatv1.StartRecordingRequest{
+	// StartRecording requires auth (past window completes immediately) + GetRecording
+	if _, err := client.StartRecording(ctx, &chatv1.StartRecordingRequest{
+		StartAt:         fromTS,
+		DurationSeconds: 60,
+	}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated on StartRecording without token, got %v", err)
+	}
+	recRes, err := client.StartRecording(authCtx, &chatv1.StartRecordingRequest{
 		StartAt:         fromTS,
 		DurationSeconds: 60,
 	})
@@ -238,7 +248,7 @@ func TestGRPCConnectionsAndVideoIDFilter(t *testing.T) {
 	}
 
 	fromTS := timestamppb.New(now.Add(-30 * time.Second))
-	recRes, err := client.StartRecording(ctx, &chatv1.StartRecordingRequest{
+	recRes, err := client.StartRecording(authCtx, &chatv1.StartRecordingRequest{
 		StartAt:         fromTS,
 		DurationSeconds: 60,
 		Filter:          &chatv1.ChatFilter{VideoIds: []string{"vidA"}},

@@ -4,11 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 )
 
-const maxRecordings = 100
+const (
+	maxRecordings        = 100
+	maxRecordingDuration = 24 * time.Hour
+	maxActiveRecordings  = 10
+	maxRecordingLookback = 30 * 24 * time.Hour
+)
 
 // Recording holds chats captured over an explicit [StartAt, EndAt] window.
 type Recording struct {
@@ -31,14 +37,20 @@ func (h *Hub) StartRecording(ctx context.Context, startAt time.Time, duration ti
 	if duration <= 0 {
 		return Recording{}, fmt.Errorf("%w: duration must be positive", ErrInvalidInput)
 	}
+	if duration > maxRecordingDuration {
+		return Recording{}, fmt.Errorf("%w: duration must not exceed %s", ErrInvalidInput, maxRecordingDuration)
+	}
 	now := time.Now().UTC()
 	if startAt.IsZero() {
 		startAt = now
 	} else {
 		startAt = startAt.UTC()
+		if startAt.Before(now.Add(-maxRecordingLookback)) {
+			return Recording{}, fmt.Errorf("%w: start_at must not be older than %s", ErrInvalidInput, maxRecordingLookback)
+		}
 	}
 	endAt := startAt.Add(duration)
-	id := fmt.Sprintf("rec-%d", h.nextRec.Add(1))
+	alreadyDone := !now.Before(endAt)
 
 	backfill := h.Between(startAt, endAt, f)
 	seen := make(map[string]struct{}, len(backfill))
@@ -48,20 +60,20 @@ func (h *Hub) StartRecording(ctx context.Context, startAt time.Time, duration ti
 		}
 	}
 
+	h.recMu.Lock()
+	if !alreadyDone && len(h.activeRecs) >= maxActiveRecordings {
+		h.recMu.Unlock()
+		return Recording{}, fmt.Errorf("%w: too many active recordings (max %d)", ErrInvalidInput, maxActiveRecordings)
+	}
+	id := fmt.Sprintf("rec-%d", h.nextRec.Add(1))
 	rec := &Recording{
 		ID:       id,
 		StartAt:  startAt,
 		EndAt:    endAt,
 		Filter:   f,
+		Done:     alreadyDone,
 		Messages: backfill,
 	}
-
-	alreadyDone := !now.Before(endAt)
-	if alreadyDone {
-		rec.Done = true
-	}
-
-	h.recMu.Lock()
 	h.storeRecordingLocked(rec)
 	if !alreadyDone {
 		h.activeRecs[id] = &activeRecorder{rec: rec, seen: seen}
@@ -159,6 +171,9 @@ func (h *Hub) finishRecordingAt(ctx context.Context, id string, endAt time.Time)
 	}
 	rec.Done = true
 	snap := cloneRecording(rec)
+	if !slices.Contains(h.recOrder, id) {
+		delete(h.recordings, id)
+	}
 	h.recMu.Unlock()
 
 	h.emitRecordingDone(snap)

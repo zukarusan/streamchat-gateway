@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -276,5 +277,40 @@ func TestWALModeEnabledOnDisk(t *testing.T) {
 	}
 	if mode != "wal" {
 		t.Fatalf("journal_mode = %q, want \"wal\"", mode)
+	}
+}
+
+func TestQueryBeforeLimitClamping(t *testing.T) {
+	store, err := Open(Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	base := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	for i := range 1050 {
+		store.AppendMessage(chat.Message{
+			ID:        fmt.Sprintf("m-%04d", i),
+			Platform:  chat.PlatformTwitch,
+			Username:  "u",
+			Text:      "msg",
+			Timestamp: base.Add(time.Duration(i) * time.Millisecond),
+		})
+	}
+
+	defMsgs, err := store.QueryBefore("", 0, chat.Filter{})
+	if err != nil {
+		t.Fatalf("QueryBefore(0): %v", err)
+	}
+	if len(defMsgs) != defaultQueryLimit {
+		t.Fatalf("QueryBefore(0) len = %d, want %d", len(defMsgs), defaultQueryLimit)
+	}
+
+	maxMsgs, err := store.QueryBefore("", 5000, chat.Filter{})
+	if err != nil {
+		t.Fatalf("QueryBefore(5000): %v", err)
+	}
+	if len(maxMsgs) != maxQueryLimit {
+		t.Fatalf("QueryBefore(5000) len = %d, want %d", len(maxMsgs), maxQueryLimit)
 	}
 }

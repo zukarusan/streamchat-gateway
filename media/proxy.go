@@ -37,6 +37,14 @@ var (
 		netip.MustParsePrefix("192.0.0.0/24"),
 		netip.MustParsePrefix("198.18.0.0/15"),
 	}
+
+	allowedRasterImageTypes = map[string]struct{}{
+		"image/png":  {},
+		"image/jpeg": {},
+		"image/gif":  {},
+		"image/webp": {},
+		"image/avif": {},
+	}
 )
 
 type Signer struct {
@@ -226,7 +234,8 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if !strings.HasPrefix(strings.ToLower(mediaType), "image/") {
+	normalizedMediaType := strings.ToLower(mediaType)
+	if _, ok := allowedRasterImageTypes[normalizedMediaType]; !ok {
 		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
 		return
 	}
@@ -247,8 +256,9 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", mediaType)
+	w.Header().Set("Content-Type", normalizedMediaType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("Cache-Control", cacheControl)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
