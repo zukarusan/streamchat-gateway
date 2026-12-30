@@ -44,9 +44,10 @@ type MediaConfig struct {
 }
 
 type ServerConfig struct {
-	HTTPAddr   string `mapstructure:"http_addr"`
-	GRPCAddr   string `mapstructure:"grpc_addr"`
-	AdminToken string `mapstructure:"admin_token"`
+	HTTPAddr           string `mapstructure:"http_addr"`
+	GRPCAddr           string `mapstructure:"grpc_addr"`
+	AdminToken         string `mapstructure:"admin_token"`
+	AllowInsecureAdmin bool   `mapstructure:"allow_insecure_admin"`
 }
 
 type HubConfig struct {
@@ -99,6 +100,7 @@ func Load(path string) (Config, error) {
 	v := viper.New()
 	v.SetDefault("server.http_addr", ":18080")
 	v.SetDefault("server.grpc_addr", ":19090")
+	v.SetDefault("server.allow_insecure_admin", false)
 	v.SetDefault("hub.history_size", 2000)
 	v.SetDefault("storage.driver", "memory")
 	v.SetDefault("storage.sqlite.path", "./data/streamchat.db")
@@ -119,6 +121,7 @@ func Load(path string) (Config, error) {
 		"server.http_addr":                   "HTTP_ADDR",
 		"server.grpc_addr":                   "GRPC_ADDR",
 		"server.admin_token":                 "ADMIN_TOKEN",
+		"server.allow_insecure_admin":        "ALLOW_INSECURE_ADMIN",
 		"storage.driver":                     "STORAGE_DRIVER",
 		"storage.sqlite.path":                "STORAGE_SQLITE_PATH",
 		"storage.sqlite.wal_mode":            "STORAGE_SQLITE_WAL_MODE",

@@ -3,12 +3,15 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -22,14 +25,17 @@ import (
 const (
 	maxEventsBodyBytes  = 1 << 20  // 1 MiB
 	maxConfigPatchBytes = 64 << 10 // 64 KiB
+	defaultChatsLimit   = 100
+	maxChatsLimit       = 1000
 )
 
 type Server struct {
-	hub        *chat.Hub
-	conns      *chat.ConnectionManager
-	runtimeCfg *config.RuntimeConfigManager
-	adminToken string
-	mux        *http.ServeMux
+	hub                *chat.Hub
+	conns              *chat.ConnectionManager
+	runtimeCfg         *config.RuntimeConfigManager
+	adminToken         string
+	allowInsecureAdmin bool
+	mux                *http.ServeMux
 }
 
 func New(hub *chat.Hub, adminToken string) *Server {
@@ -61,6 +67,10 @@ func (s *Server) SetConnectionManager(cm *chat.ConnectionManager) {
 
 func (s *Server) SetRuntimeConfig(rc *config.RuntimeConfigManager) {
 	s.runtimeCfg = rc
+}
+
+func (s *Server) SetAllowInsecureAdmin(allow bool) {
+	s.allowInsecureAdmin = allow
 }
 
 func (s *Server) Handler() http.Handler {
@@ -282,14 +292,14 @@ func (s *Server) handleIngestEvents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetChats(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	var limit int
+	limit := defaultChatsLimit
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 {
 			writeError(w, http.StatusBadRequest, "invalid limit")
 			return
 		}
-		limit = n
+		limit = clampChatsLimit(n)
 	}
 
 	var window time.Duration
@@ -392,6 +402,10 @@ type startRecordingRequest struct {
 }
 
 func (s *Server) handleStartRecording(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
 	var req startRecordingRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -471,11 +485,44 @@ func (s *Server) handleAdminSend(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) authorized(r *http.Request) bool {
-	if s.adminToken == "" {
+	if s.adminToken != "" {
+		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || got == "" {
+			return false
+		}
+		gotSum := sha256.Sum256([]byte(got))
+		wantSum := sha256.Sum256([]byte(s.adminToken))
+		return subtle.ConstantTimeCompare(gotSum[:], wantSum[:]) == 1
+	}
+	if s.allowInsecureAdmin {
 		return true
 	}
-	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	return subtle.ConstantTimeCompare([]byte(got), []byte(s.adminToken)) == 1
+	return isLoopbackRemote(r.RemoteAddr)
+}
+
+func isLoopbackRemote(remoteAddr string) bool {
+	host := strings.TrimSpace(remoteAddr)
+	if host == "" {
+		return false
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	return addr.Unmap().IsLoopback()
+}
+
+func clampChatsLimit(limit int) int {
+	if limit <= 0 {
+		return defaultChatsLimit
+	}
+	if limit > maxChatsLimit {
+		return maxChatsLimit
+	}
+	return limit
 }
 
 // ParseFilter extracts message filters from query params, merging channel and video_id CSV aliases.

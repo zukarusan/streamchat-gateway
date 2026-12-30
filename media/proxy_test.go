@@ -78,6 +78,9 @@ func TestHandlerValidImageAndHeaders(t *testing.T) {
 	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
 	}
+	if got := rec.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+		t.Fatalf("Content-Security-Policy = %q, want default-src 'none'; sandbox", got)
+	}
 	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=3600" {
 		t.Fatalf("Cache-Control = %q, want public, max-age=3600", got)
 	}
@@ -212,6 +215,26 @@ func TestHandlerRejectsNonImageAndOversizedBody(t *testing.T) {
 			})),
 		)
 		req := httptest.NewRequest(http.MethodGet, signer.ProxyURL("https://cdn.example.com/not-image"), nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("status = %d, want 415", rec.Code)
+		}
+	})
+
+	t.Run("svg content type blocked", func(t *testing.T) {
+		h := Handler(
+			signer,
+			withResolver(publicResolver),
+			withTransport(roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/svg+xml; charset=utf-8"}},
+					Body:       io.NopCloser(bytes.NewReader([]byte(`<svg onload="alert(1)"/>`))),
+				}, nil
+			})),
+		)
+		req := httptest.NewRequest(http.MethodGet, signer.ProxyURL("https://cdn.example.com/xss.svg"), nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnsupportedMediaType {

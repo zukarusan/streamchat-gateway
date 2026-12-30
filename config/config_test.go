@@ -30,6 +30,7 @@ platforms:
 		t.Fatalf("write temp config: %v", err)
 	}
 	t.Setenv("ADMIN_TOKEN", "env-secret")
+	t.Setenv("ALLOW_INSECURE_ADMIN", "true")
 	t.Setenv("MEDIA_PROXY_SECRET", "media-hmac-secret")
 	t.Setenv("TWITCH_OAUTH_TOKEN", "oauth:abc")
 	t.Setenv("YOUTUBE_USE_OFFICIAL_API", "true")
@@ -41,8 +42,8 @@ platforms:
 	if cfg.Server.HTTPAddr != ":8081" || cfg.Server.GRPCAddr != ":19090" {
 		t.Fatalf("server = %+v", cfg.Server)
 	}
-	if cfg.Server.AdminToken != "env-secret" || cfg.Platforms.Twitch.OAuthToken != "oauth:abc" {
-		t.Fatalf("env override failed: admin=%q twitch=%q", cfg.Server.AdminToken, cfg.Platforms.Twitch.OAuthToken)
+	if cfg.Server.AdminToken != "env-secret" || !cfg.Server.AllowInsecureAdmin || cfg.Platforms.Twitch.OAuthToken != "oauth:abc" {
+		t.Fatalf("env override failed: admin=%q allowInsecure=%v twitch=%q", cfg.Server.AdminToken, cfg.Server.AllowInsecureAdmin, cfg.Platforms.Twitch.OAuthToken)
 	}
 	if cfg.Hub.HistorySize != 500 || cfg.Platforms.YouTube.PollInterval != 10*time.Second || !cfg.Platforms.YouTube.UseOfficialAPI || len(cfg.Platforms.YouTube.VideoIDs) != 1 {
 		t.Fatalf("hub/yt = %+v %+v", cfg.Hub, cfg.Platforms.YouTube)

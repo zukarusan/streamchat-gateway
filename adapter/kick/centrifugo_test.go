@@ -58,6 +58,26 @@ func TestParseNegotiateURL(t *testing.T) {
 	if _, err := parseNegotiateURL([]byte("<html>challenge</html>")); err == nil {
 		t.Fatal("expected error for invalid json negotiate response")
 	}
+
+	unsafeBodies := []struct {
+		name string
+		body string
+	}{
+		{"insecure ws", `{"url":"ws://a.example/ws"}`},
+		{"userinfo", `{"url":"wss://user:pass@a.example/ws"}`},
+		{"localhost", `{"url":"wss://localhost/ws"}`},
+		{"loopback ipv4", `{"url":"wss://127.0.0.1/ws"}`},
+		{"loopback ipv6", `{"url":"wss://[::1]/ws"}`},
+		{"private ipv4", `{"url":"wss://10.0.0.1/ws"}`},
+		{"metadata ip", `{"url":"wss://169.254.169.254/ws"}`},
+	}
+	for _, tc := range unsafeBodies {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			if got, err := parseNegotiateURL([]byte(tc.body)); err == nil {
+				t.Fatalf("expected error for %s, got %q", tc.name, got)
+			}
+		})
+	}
 }
 
 func TestCentrifugoNegotiateTokenFramesAndMessages(t *testing.T) {
@@ -187,6 +207,7 @@ func TestCentrifugoNegotiateTokenFramesAndMessages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new adapter: %v", err)
 	}
+	ad.allowLoopbackWS = true
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -302,6 +323,7 @@ func TestCentrifugoAuthFailureDoesNotDialWS(t *testing.T) {
 			if err != nil {
 				t.Fatalf("new adapter: %v", err)
 			}
+			ad.allowLoopbackWS = true
 
 			err = ad.connectAndReadCentrifugo(context.Background(), make(chan chat.Message, 1))
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
@@ -327,6 +349,7 @@ func TestCentrifugoNegotiateHTTPError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new adapter: %v", err)
 	}
+	ad.allowLoopbackWS = true
 	err = ad.connectAndReadCentrifugo(context.Background(), make(chan chat.Message, 1))
 	if err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("expected HTTP 403 error, got %v", err)
@@ -381,6 +404,7 @@ func TestPusherURLOverrideSelectsPusher(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new adapter: %v", err)
 	}
+	ad.allowLoopbackWS = true
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

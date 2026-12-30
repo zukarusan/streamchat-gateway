@@ -123,7 +123,13 @@ func TestHTTPQuerySSEAndAdminSend(t *testing.T) {
 		t.Fatalf("expected SSE data for hit, got %q", dataLine)
 	}
 
-	// Timed recording: POST /v1/recordings -> SSE event: recording -> GET /v1/recordings/{id}.
+	// Timed recording: POST /v1/recordings requires auth -> SSE event: recording -> GET /v1/recordings/{id}.
+	unauthRecRes, err := http.Post(ts.URL+"/v1/recordings", "application/json", bytes.NewBufferString(`{"duration":"120ms"}`))
+	if err != nil || unauthRecRes.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token on POST /v1/recordings, got %v %v", unauthRecRes, err)
+	}
+	_ = unauthRecRes.Body.Close()
+
 	recStreamCtx, recCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer recCancel()
 	recSReq, _ := http.NewRequestWithContext(recStreamCtx, http.MethodGet, ts.URL+"/v1/chats/stream?event=recording", nil)
@@ -133,7 +139,10 @@ func TestHTTPQuerySSEAndAdminSend(t *testing.T) {
 	}
 	defer func() { _ = recSRes.Body.Close() }()
 
-	recRes, err := http.Post(ts.URL+"/v1/recordings", "application/json", bytes.NewBufferString(`{"duration":"120ms"}`))
+	recReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/recordings", bytes.NewBufferString(`{"duration":"120ms"}`))
+	recReq.Header.Set("Authorization", "Bearer secret")
+	recReq.Header.Set("Content-Type", "application/json")
+	recRes, err := http.DefaultClient.Do(recReq)
 	if err != nil || recRes.StatusCode != http.StatusAccepted {
 		t.Fatalf("POST /v1/recordings = %v, %v", recRes, err)
 	}
@@ -845,4 +854,63 @@ func TestHTTPGetChatsCursorPagination(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 	}
+}
+
+func TestHTTPAuthHardening(t *testing.T) {
+	hub := chat.NewHub(chat.Options{HistorySize: 10})
+	tw := &fakeSender{platform: chat.PlatformTwitch}
+	hub.Register(tw)
+
+	// Token set: missing Bearer prefix and unauthenticated StartRecording return 401.
+	tokenSrv := New(hub, "secret")
+	t.Run("missing bearer prefix", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/admin/send", bytes.NewBufferString(`{"platform":"twitch","channel":"c","text":"hi"}`))
+		req.Header.Set("Authorization", "secret")
+		rec := httptest.NewRecorder()
+		tokenSrv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", rec.Code)
+		}
+	})
+	t.Run("start recording requires auth", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/recordings", bytes.NewBufferString(`{"duration":"1s"}`))
+		rec := httptest.NewRecorder()
+		tokenSrv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", rec.Code)
+		}
+	})
+
+	// Empty ADMIN_TOKEN: non-loopback RemoteAddr returns 401 unless allow_insecure_admin is enabled.
+	openSrv := New(hub, "")
+	t.Run("empty token rejects non-loopback remote", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/recordings", bytes.NewBufferString(`{"duration":"1s"}`))
+		req.RemoteAddr = "203.0.113.10:1234"
+		rec := httptest.NewRecorder()
+		openSrv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", rec.Code)
+		}
+	})
+	t.Run("empty token allows loopback remote", func(t *testing.T) {
+		past := time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339)
+		req := httptest.NewRequest(http.MethodPost, "/v1/recordings", bytes.NewBufferString(`{"start_at":"`+past+`","duration":"1m"}`))
+		req.RemoteAddr = "127.0.0.1:4321"
+		rec := httptest.NewRecorder()
+		openSrv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("allow_insecure_admin allows non-loopback remote", func(t *testing.T) {
+		insecureSrv := New(hub, "")
+		insecureSrv.SetAllowInsecureAdmin(true)
+		req := httptest.NewRequest(http.MethodPost, "/v1/admin/send", bytes.NewBufferString(`{"platform":"twitch","channel":"c","text":"hi"}`))
+		req.RemoteAddr = "203.0.113.10:1234"
+		rec := httptest.NewRecorder()
+		insecureSrv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+	})
 }

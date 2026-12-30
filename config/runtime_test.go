@@ -235,6 +235,9 @@ func TestRuntimeConfigValidationRejectionsDoNotMutate(t *testing.T) {
 		{"youtube poll_interval invalid", `{"platforms":{"youtube":{"poll_interval":"bad"}}}`},
 		{"kick bad pusher_url scheme", `{"platforms":{"kick":{"pusher_url":"https://example.com"}}}`},
 		{"kick empty host pusher_url", `{"platforms":{"kick":{"pusher_url":"wss://"}}}`},
+		{"kick userinfo pusher_url", `{"platforms":{"kick":{"pusher_url":"wss://user:pass@ws.example.com/ws"}}}`},
+		{"kick loopback pusher_url", `{"platforms":{"kick":{"pusher_url":"ws://127.0.0.1/ws"}}}`},
+		{"kick metadata pusher_url", `{"platforms":{"kick":{"pusher_url":"wss://169.254.169.254/ws"}}}`},
 	}
 
 	for _, tc := range invalidCases {

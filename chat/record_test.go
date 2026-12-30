@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 )
@@ -184,5 +185,29 @@ func TestHubRecordingPastWindowFiltersByUpstreamTimestamp(t *testing.T) {
 	}
 	if !rec.Done || len(rec.Messages) != 1 || rec.Messages[0].ID != "inside" {
 		t.Fatalf("expected only [inside] in completed past window, got %+v", rec)
+	}
+}
+
+func TestHubRecordingBounds(t *testing.T) {
+	h := NewHub(Options{HistorySize: 10})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if _, err := h.StartRecording(ctx, time.Time{}, 24*time.Hour+time.Second, Filter{}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for duration > 24h, got %v", err)
+	}
+
+	tooOld := time.Now().UTC().Add(-30*24*time.Hour - time.Minute)
+	if _, err := h.StartRecording(ctx, tooOld, time.Minute, Filter{}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for start_at > 30d ago, got %v", err)
+	}
+
+	for i := range maxActiveRecordings {
+		if _, err := h.StartRecording(ctx, time.Time{}, time.Minute, Filter{}); err != nil {
+			t.Fatalf("StartRecording #%d failed: %v", i+1, err)
+		}
+	}
+	if _, err := h.StartRecording(ctx, time.Time{}, time.Minute, Filter{}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput when > %d active recordings, got %v", maxActiveRecordings, err)
 	}
 }

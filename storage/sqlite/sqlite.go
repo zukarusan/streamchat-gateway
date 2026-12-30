@@ -25,6 +25,9 @@ const (
 	defaultFlushInterval = 250 * time.Millisecond
 	defaultQueueSize     = 4096
 	pruneInterval        = time.Hour
+	defaultQueryLimit    = 100
+	maxQueryLimit        = 1000
+	maxFilteredScan      = 10000
 )
 
 const schemaSQL = `
@@ -414,7 +417,17 @@ func (s *Store) QueryBefore(beforeID string, limit int, f chat.Filter) ([]chat.M
 	if limit < 0 {
 		return nil, nil
 	}
+	if limit == 0 {
+		limit = defaultQueryLimit
+	} else if limit > maxQueryLimit {
+		limit = maxQueryLimit
+	}
 	s.syncFlush()
+
+	sqlLimit := limit
+	if !f.IsZero() {
+		sqlLimit = maxFilteredScan
+	}
 
 	var (
 		rows *sql.Rows
@@ -429,28 +442,15 @@ func (s *Store) QueryBefore(beforeID string, limit int, f chat.Filter) ([]chat.M
 		if err != nil {
 			return nil, fmt.Errorf("lookup cursor %q: %w", beforeID, err)
 		}
-		if f.IsZero() && limit > 0 {
-			rows, err = s.db.Query(
-				`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages WHERE seq < ? ORDER BY seq DESC LIMIT ?`,
-				beforeSeq, limit,
-			)
-		} else {
-			rows, err = s.db.Query(
-				`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages WHERE seq < ? ORDER BY seq DESC`,
-				beforeSeq,
-			)
-		}
+		rows, err = s.db.Query(
+			`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages WHERE seq < ? ORDER BY seq DESC LIMIT ?`,
+			beforeSeq, sqlLimit,
+		)
 	} else {
-		if f.IsZero() && limit > 0 {
-			rows, err = s.db.Query(
-				`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages ORDER BY seq DESC LIMIT ?`,
-				limit,
-			)
-		} else {
-			rows, err = s.db.Query(
-				`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages ORDER BY seq DESC`,
-			)
-		}
+		rows, err = s.db.Query(
+			`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages ORDER BY seq DESC LIMIT ?`,
+			sqlLimit,
+		)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("query messages before %q: %w", beforeID, err)
@@ -467,7 +467,7 @@ func (s *Store) QueryBefore(beforeID string, limit int, f chat.Filter) ([]chat.M
 			continue
 		}
 		rev = append(rev, m)
-		if limit > 0 && len(rev) >= limit {
+		if len(rev) >= limit {
 			break
 		}
 	}
@@ -489,6 +489,11 @@ func (s *Store) QueryRange(from, to time.Time, f chat.Filter) ([]chat.Message, e
 	}
 	s.syncFlush()
 
+	sqlLimit := maxQueryLimit
+	if !f.IsZero() {
+		sqlLimit = maxFilteredScan
+	}
+
 	var (
 		rows *sql.Rows
 		err  error
@@ -496,22 +501,23 @@ func (s *Store) QueryRange(from, to time.Time, f chat.Filter) ([]chat.Message, e
 	switch {
 	case !from.IsZero() && !to.IsZero():
 		rows, err = s.db.Query(
-			`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages WHERE ts_unix_ns >= ? AND ts_unix_ns <= ? ORDER BY ts_unix_ns ASC, seq ASC`,
-			from.UTC().UnixNano(), to.UTC().UnixNano(),
+			`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages WHERE ts_unix_ns >= ? AND ts_unix_ns <= ? ORDER BY ts_unix_ns ASC, seq ASC LIMIT ?`,
+			from.UTC().UnixNano(), to.UTC().UnixNano(), sqlLimit,
 		)
 	case !from.IsZero():
 		rows, err = s.db.Query(
-			`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages WHERE ts_unix_ns >= ? ORDER BY ts_unix_ns ASC, seq ASC`,
-			from.UTC().UnixNano(),
+			`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages WHERE ts_unix_ns >= ? ORDER BY ts_unix_ns ASC, seq ASC LIMIT ?`,
+			from.UTC().UnixNano(), sqlLimit,
 		)
 	case !to.IsZero():
 		rows, err = s.db.Query(
-			`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages WHERE ts_unix_ns <= ? ORDER BY ts_unix_ns ASC, seq ASC`,
-			to.UTC().UnixNano(),
+			`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages WHERE ts_unix_ns <= ? ORDER BY ts_unix_ns ASC, seq ASC LIMIT ?`,
+			to.UTC().UnixNano(), sqlLimit,
 		)
 	default:
 		rows, err = s.db.Query(
-			`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages ORDER BY ts_unix_ns ASC, seq ASC`,
+			`SELECT id, platform, channel, user_id, username, text, event, ts_unix_ns, badges_json, meta_json FROM messages ORDER BY ts_unix_ns ASC, seq ASC LIMIT ?`,
+			sqlLimit,
 		)
 	}
 	if err != nil {
@@ -529,6 +535,9 @@ func (s *Store) QueryRange(from, to time.Time, f chat.Filter) ([]chat.Message, e
 			continue
 		}
 		out = append(out, m)
+		if len(out) >= maxQueryLimit {
+			break
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate range messages: %w", err)

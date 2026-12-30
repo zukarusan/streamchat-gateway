@@ -2,14 +2,18 @@ package grpcapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -17,11 +21,17 @@ import (
 	chatv1 "github.com/zukarusan/streamchat-gateway/gen/chat/v1"
 )
 
+const (
+	defaultChatsLimit = 100
+	maxChatsLimit     = 1000
+)
+
 type Server struct {
 	chatv1.UnimplementedChatGatewayServiceServer
-	hub        *chat.Hub
-	conns      *chat.ConnectionManager
-	adminToken string
+	hub                *chat.Hub
+	conns              *chat.ConnectionManager
+	adminToken         string
+	allowInsecureAdmin bool
 }
 
 func New(hub *chat.Hub, adminToken string) *Server {
@@ -32,9 +42,19 @@ func (s *Server) SetConnectionManager(cm *chat.ConnectionManager) {
 	s.conns = cm
 }
 
+func (s *Server) SetAllowInsecureAdmin(allow bool) {
+	s.allowInsecureAdmin = allow
+}
+
 func (s *Server) GetChats(_ context.Context, req *chatv1.GetChatsRequest) (*chatv1.GetChatsResponse, error) {
 	if req.GetLimit() < 0 || req.GetWindowSeconds() < 0 {
 		return nil, status.Error(codes.InvalidArgument, "limit and window_seconds must be non-negative")
+	}
+	limit := int(req.GetLimit())
+	if limit <= 0 {
+		limit = defaultChatsLimit
+	} else if limit > maxChatsLimit {
+		limit = maxChatsLimit
 	}
 	var from, to time.Time
 	if req.GetFrom() != nil {
@@ -52,10 +72,10 @@ func (s *Server) GetChats(_ context.Context, req *chatv1.GetChatsRequest) (*chat
 
 	var msgs []chat.Message
 	if !from.IsZero() || !to.IsZero() {
-		msgs = s.hub.QueryRange(int(req.GetLimit()), from, to, fromProtoFilter(req.GetFilter()))
+		msgs = s.hub.QueryRange(limit, from, to, fromProtoFilter(req.GetFilter()))
 	} else {
 		window := time.Duration(req.GetWindowSeconds()) * time.Second
-		msgs = s.hub.Query(int(req.GetLimit()), window, fromProtoFilter(req.GetFilter()))
+		msgs = s.hub.Query(limit, window, fromProtoFilter(req.GetFilter()))
 	}
 	out := make([]*chatv1.ChatMessage, len(msgs))
 	for i, m := range msgs {
@@ -99,7 +119,10 @@ func (s *Server) SendChat(ctx context.Context, req *chatv1.SendChatRequest) (*ch
 	return &chatv1.SendChatResponse{Ok: true}, nil
 }
 
-func (s *Server) StartRecording(_ context.Context, req *chatv1.StartRecordingRequest) (*chatv1.StartRecordingResponse, error) {
+func (s *Server) StartRecording(ctx context.Context, req *chatv1.StartRecordingRequest) (*chatv1.StartRecordingResponse, error) {
+	if !s.authorized(ctx) {
+		return nil, status.Error(codes.Unauthenticated, "unauthorized")
+	}
 	if req.GetDurationSeconds() <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "duration_seconds must be positive")
 	}
@@ -208,19 +231,49 @@ func (s *Server) RemoveConnection(ctx context.Context, req *chatv1.RemoveConnect
 }
 
 func (s *Server) authorized(ctx context.Context) bool {
-	if s.adminToken == "" {
+	if s.adminToken != "" {
+		md, ok := metadata.FromIncomingContext(ctx)
+		if !ok {
+			return false
+		}
+		vals := md.Get("authorization")
+		if len(vals) == 0 {
+			return false
+		}
+		got, ok := strings.CutPrefix(vals[0], "Bearer ")
+		if !ok || got == "" {
+			return false
+		}
+		gotSum := sha256.Sum256([]byte(got))
+		wantSum := sha256.Sum256([]byte(s.adminToken))
+		return subtle.ConstantTimeCompare(gotSum[:], wantSum[:]) == 1
+	}
+	if s.allowInsecureAdmin {
 		return true
 	}
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
+	return isLoopbackPeer(ctx)
+}
+
+func isLoopbackPeer(ctx context.Context) bool {
+	p, ok := peer.FromContext(ctx)
+	if !ok || p == nil || p.Addr == nil {
 		return false
 	}
-	vals := md.Get("authorization")
-	if len(vals) == 0 {
+	if tcpAddr, ok := p.Addr.(*net.TCPAddr); ok {
+		if ip, ok := netip.AddrFromSlice(tcpAddr.IP); ok {
+			return ip.Unmap().IsLoopback()
+		}
 		return false
 	}
-	got := strings.TrimPrefix(vals[0], "Bearer ")
-	return subtle.ConstantTimeCompare([]byte(got), []byte(s.adminToken)) == 1
+	host := strings.TrimSpace(p.Addr.String())
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	return addr.Unmap().IsLoopback()
 }
 
 func fromProtoFilter(pf *chatv1.ChatFilter) chat.Filter {
