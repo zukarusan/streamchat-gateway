@@ -102,13 +102,13 @@ func (h *Hub) storeRecordingLocked(rec *Recording) {
 	h.recOrder = append(h.recOrder, rec.ID)
 }
 
-func (h *Hub) captureForRecordings(m Message) {
+func (h *Hub) captureForRecordings(m Message, receivedAt time.Time) {
 	if !h.hasActiveRecs.Load() {
 		return
 	}
 	h.recMu.Lock()
 	for _, ar := range h.activeRecs {
-		if m.Timestamp.Before(ar.rec.StartAt) || m.Timestamp.After(ar.rec.EndAt) {
+		if receivedAt.Before(ar.rec.StartAt) || receivedAt.After(ar.rec.EndAt) {
 			continue
 		}
 		if !ar.rec.Filter.Matches(m) {
