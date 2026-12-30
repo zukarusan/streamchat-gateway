@@ -381,3 +381,83 @@ func TestConnectionManagerYouTubeLiveChatIDs(t *testing.T) {
 	}
 	_ = cm.Remove(context.Background(), info.ID)
 }
+
+func TestConnectionManagerKickSlugResolution(t *testing.T) {
+	hub := NewHub(Options{HistorySize: 10})
+	var resolverCalls atomic.Int32
+	var resolverErr error
+	var factoryTargets []string
+
+	cm := NewConnectionManager(
+		context.Background(),
+		hub,
+		func(_ context.Context, p Platform, target string) (Adapter, error) {
+			factoryTargets = append(factoryTargets, target)
+			return &stubConnAdapter{platform: p}, nil
+		},
+		WithKickResolver(func(_ context.Context, slug string) (string, error) {
+			resolverCalls.Add(1)
+			if resolverErr != nil {
+				return "", resolverErr
+			}
+			if slug == "gmhikaru" {
+				return "1762730", nil
+			}
+			return "999999", nil
+		}),
+	)
+	defer cm.Wait()
+
+	// Numeric ID bypasses resolver.
+	numInfo, err := cm.Add(PlatformKick, "424242")
+	if err != nil {
+		t.Fatalf("Add numeric kick: %v", err)
+	}
+	if numInfo.ID != "kick:424242" || resolverCalls.Load() != 0 {
+		t.Fatalf("expected numeric fast-path without resolver call, got info=%+v calls=%d", numInfo, resolverCalls.Load())
+	}
+
+	// Slug resolves and stores canonical kick:<chatroomID>.
+	slugInfo, err := cm.Add(PlatformKick, "https://www.kick.com/GMHikaru/")
+	if err != nil {
+		t.Fatalf("Add slug kick: %v", err)
+	}
+	if slugInfo.ID != "kick:1762730" || slugInfo.Target != "1762730" {
+		t.Fatalf("unexpected resolved info: %+v", slugInfo)
+	}
+	if resolverCalls.Load() != 1 || len(factoryTargets) != 2 || factoryTargets[1] != "1762730" {
+		t.Fatalf("unexpected resolverCalls=%d factoryTargets=%v", resolverCalls.Load(), factoryTargets)
+	}
+
+	// Duplicate detection across slug and numeric chatroom ID.
+	_, err = cm.Add(PlatformKick, "1762730")
+	var existsErr *ConnectionExistsError
+	if !errors.As(err, &existsErr) || !errors.Is(err, ErrConnectionExists) || existsErr.ID != "kick:1762730" {
+		t.Fatalf("expected duplicate ConnectionExistsError kick:1762730, got %v", err)
+	}
+	_, err = cm.Add(PlatformKick, "@gmhikaru")
+	if !errors.As(err, &existsErr) || existsErr.ID != "kick:1762730" {
+		t.Fatalf("expected duplicate ConnectionExistsError for @gmhikaru, got %v", err)
+	}
+
+	// Invalid slug returns ErrInvalidInput without invoking resolver.
+	beforeCalls := resolverCalls.Load()
+	for _, bad := range []string{"0", "https://evil.com/gmhikaru", "https://kick.com/categories", "https://kick.com/gmhikaru?x=1"} {
+		if _, err := cm.Add(PlatformKick, bad); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("expected ErrInvalidInput for %q, got %v", bad, err)
+		}
+	}
+	if resolverCalls.Load() != beforeCalls {
+		t.Fatalf("expected invalid slugs not to invoke resolver, calls %d -> %d", beforeCalls, resolverCalls.Load())
+	}
+
+	// Resolver error propagates directly (not wrapped as ErrInvalidInput).
+	resolverErr = errors.New("kick channel lookup returned HTTP 403")
+	_, err = cm.Add(PlatformKick, "other_channel")
+	if err == nil || errors.Is(err, ErrInvalidInput) || err.Error() != resolverErr.Error() {
+		t.Fatalf("expected resolver error propagation, got %v", err)
+	}
+
+	_ = cm.Remove(context.Background(), "kick:424242")
+	_ = cm.Remove(context.Background(), "kick:1762730")
+}

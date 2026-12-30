@@ -27,6 +27,7 @@ var (
 	youtubeLiveChatIDRe = regexp.MustCompile(`^[A-Za-z0-9_=-]{1,128}$`)
 	twitchLoginRe       = regexp.MustCompile(`^[a-z0-9_]{1,25}$`)
 	kickIDRe            = regexp.MustCompile(`^[0-9]+$`)
+	kickSlugRe          = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 )
 
 // AdapterFactory constructs a single-target platform adapter scoped to ctx.
@@ -70,6 +71,13 @@ func WithYouTubeLiveChatIDs(enabled bool) ConnOption {
 	}
 }
 
+// WithKickResolver configures an optional resolver for Kick channel slugs/URLs to numeric chatroom IDs.
+func WithKickResolver(fn func(ctx context.Context, slug string) (string, error)) ConnOption {
+	return func(m *ConnectionManager) {
+		m.kickResolver = fn
+	}
+}
+
 // SetYouTubeLiveChatIDs updates whether runtime YouTube targets expect opaque liveChatIds.
 func (m *ConnectionManager) SetYouTubeLiveChatIDs(enabled bool) {
 	m.ytLiveChatIDs.Store(enabled)
@@ -87,6 +95,7 @@ type ConnectionManager struct {
 	baseCtx       context.Context
 	hub           *Hub
 	factory       AdapterFactory
+	kickResolver  func(ctx context.Context, slug string) (string, error)
 	maxConns      int
 	ytLiveChatIDs atomic.Bool
 
@@ -156,7 +165,26 @@ func (m *ConnectionManager) Add(platform Platform, rawTarget string) (Connection
 	} else {
 		target, err = NormalizeTarget(platform, rawTarget)
 		if err != nil {
-			return ConnectionInfo{}, err
+			if platform != PlatformKick {
+				return ConnectionInfo{}, err
+			}
+			slug, ok := ParseKickSlug(rawTarget)
+			if !ok || m.kickResolver == nil {
+				return ConnectionInfo{}, err
+			}
+			if m.factory == nil {
+				return ConnectionInfo{}, fmt.Errorf("%w: %s", ErrUnknownPlatform, platform)
+			}
+			resolveCtx, resolveCancel := context.WithTimeout(m.baseCtx, 10*time.Second)
+			resolved, resolveErr := m.kickResolver(resolveCtx, slug)
+			resolveCancel()
+			if resolveErr != nil {
+				return ConnectionInfo{}, resolveErr
+			}
+			target, err = normalizeKickTarget(strings.TrimSpace(resolved))
+			if err != nil {
+				return ConnectionInfo{}, err
+			}
 		}
 	}
 	if m.factory == nil {
@@ -419,6 +447,41 @@ func normalizeKickTarget(s string) (string, error) {
 		return "", fmt.Errorf("%w: kick target must be a positive numeric chatroom id", ErrInvalidInput)
 	}
 	return strconv.FormatUint(n, 10), nil
+}
+
+// ParseKickSlug extracts and validates a lowercase Kick channel slug from a handle or kick.com URL.
+func ParseKickSlug(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
+	}
+	var candidate string
+	if looksLikeAllowedURL(s, "kick.com", "www.kick.com") || strings.Contains(s, "://") {
+		u, err := parseAllowedURL(s, "kick.com", "www.kick.com")
+		if err != nil {
+			return "", false
+		}
+		if u.User != nil || u.Port() != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return "", false
+		}
+		trimmed := strings.Trim(u.Path, "/")
+		if trimmed == "" || strings.Contains(trimmed, "/") {
+			return "", false
+		}
+		candidate = trimmed
+	} else {
+		candidate = strings.TrimPrefix(s, "@")
+	}
+
+	candidate = strings.ToLower(candidate)
+	if !kickSlugRe.MatchString(candidate) || kickIDRe.MatchString(candidate) {
+		return "", false
+	}
+	switch candidate {
+	case "categories", "browse", "following", "search", "login", "terms":
+		return "", false
+	}
+	return candidate, true
 }
 
 func looksLikeAllowedURL(raw string, hosts ...string) bool {

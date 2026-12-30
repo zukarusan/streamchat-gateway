@@ -154,7 +154,15 @@ func run(cfgPath string, logger *slog.Logger) error {
 			return nil, fmt.Errorf("%w: %s", chat.ErrUnknownPlatform, platform)
 		}
 	}
-	cm = chat.NewConnectionManager(ctx, hub, factory, chat.WithYouTubeLiveChatIDs(rtCfg.YouTubeRuntime().UseOfficialAPI))
+	cm = chat.NewConnectionManager(
+		ctx,
+		hub,
+		factory,
+		chat.WithYouTubeLiveChatIDs(rtCfg.YouTubeRuntime().UseOfficialAPI),
+		chat.WithKickResolver(func(resolveCtx context.Context, slug string) (string, error) {
+			return kick.ResolveChatroomID(resolveCtx, "", slug)
+		}),
+	)
 
 	if cfg.Platforms.Twitch.Enabled {
 		register(twitch.New(twitch.Config{
