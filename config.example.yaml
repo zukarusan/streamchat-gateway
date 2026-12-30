@@ -26,6 +26,16 @@ pubsub:
     users: []
     platforms: []
 
+# Global emote catalog cache (BTTV, FFZ, 7TV).
+emotes:
+  enabled: false
+  ttl: 1h
+
+# HMAC-signed /media image proxy. Inject MEDIA_PROXY_SECRET via environment variable.
+media:
+  enabled: false
+  max_bytes: 5242880
+
 platforms:
   twitch:
     enabled: false

@@ -23,6 +23,12 @@ data:
           - "sub"
           - "gift"
           - "raid"
+    emotes:
+      enabled: false
+      ttl: 1h
+    media:
+      enabled: false
+      max_bytes: 5242880
     platforms:
       twitch:
         enabled: true
@@ -38,5 +44,5 @@ data:
       kick:
         enabled: false
         chatroom_ids: []
-# Inject secrets (ADMIN_TOKEN, TWITCH_OAUTH_TOKEN, YOUTUBE_API_KEY,
+# Inject secrets (ADMIN_TOKEN, MEDIA_PROXY_SECRET, TWITCH_OAUTH_TOKEN, YOUTUBE_API_KEY,
 # YOUTUBE_OAUTH_TOKEN, KICK_USER_ACCESS_TOKEN) via a Kubernetes Secret + envFrom.

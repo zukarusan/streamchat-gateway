@@ -15,7 +15,20 @@ type Config struct {
 	Hub       HubConfig      `mapstructure:"hub"`
 	Filter    FilterConfig   `mapstructure:"filter"`
 	PubSub    PubSubConfig   `mapstructure:"pubsub"`
+	Emotes    EmotesConfig   `mapstructure:"emotes"`
+	Media     MediaConfig    `mapstructure:"media"`
 	Platforms PlatformConfig `mapstructure:"platforms"`
+}
+
+type EmotesConfig struct {
+	Enabled bool          `mapstructure:"enabled"`
+	TTL     time.Duration `mapstructure:"ttl"`
+}
+
+type MediaConfig struct {
+	Enabled  bool   `mapstructure:"enabled"`
+	MaxBytes int64  `mapstructure:"max_bytes"`
+	Secret   string `mapstructure:"secret"`
 }
 
 type ServerConfig struct {
@@ -75,6 +88,10 @@ func Load(path string) (Config, error) {
 	v.SetDefault("server.http_addr", ":8080")
 	v.SetDefault("server.grpc_addr", ":9090")
 	v.SetDefault("hub.history_size", 2000)
+	v.SetDefault("emotes.enabled", false)
+	v.SetDefault("emotes.ttl", time.Hour)
+	v.SetDefault("media.enabled", false)
+	v.SetDefault("media.max_bytes", int64(5<<20))
 	v.SetDefault("platforms.youtube.use_official_api", false)
 	v.SetDefault("platforms.youtube.poll_interval", 3*time.Second)
 
@@ -86,6 +103,7 @@ func Load(path string) (Config, error) {
 		"server.http_addr":                 "HTTP_ADDR",
 		"server.grpc_addr":                 "GRPC_ADDR",
 		"server.admin_token":               "ADMIN_TOKEN",
+		"media.secret":                     "MEDIA_PROXY_SECRET",
 		"platforms.twitch.oauth_token":     "TWITCH_OAUTH_TOKEN",
 		"platforms.youtube.use_official_api": "YOUTUBE_USE_OFFICIAL_API",
 		"platforms.youtube.api_key":          "YOUTUBE_API_KEY",
