@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,7 @@ func New(hub *chat.Hub, adminToken string) *Server {
 	s.mux.HandleFunc("GET /v1/state", s.handleGetState)
 	s.mux.HandleFunc("GET /v1/config", s.handleGetConfig)
 	s.mux.HandleFunc("PATCH /v1/config", s.handlePatchConfig)
+	s.mux.HandleFunc("POST /v1/config/save", s.handleSaveConfig)
 	s.mux.HandleFunc("GET /v1/connections", s.handleListConnections)
 	s.mux.HandleFunc("POST /v1/connections", s.handleAddConnection)
 	s.mux.HandleFunc("DELETE /v1/connections/{id}", s.handleRemoveConnection)
@@ -116,6 +118,34 @@ func (s *Server) handlePatchConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if s.runtimeCfg == nil {
+		writeError(w, http.StatusNotImplemented, "runtime config not configured")
+		return
+	}
+
+	path, err := s.runtimeCfg.Save()
+	if err != nil {
+		switch {
+		case errors.Is(err, config.ErrNoConfigPath):
+			writeError(w, http.StatusConflict, "no CONFIG_PATH configured; start gateway with -config or CONFIG_PATH")
+		case errors.Is(err, config.ErrConfigReadOnly):
+			writeError(w, http.StatusConflict, "config path is read-only (e.g. Kubernetes ConfigMap mount)")
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":   true,
+		"file": filepath.Base(path),
+	})
 }
 
 func (s *Server) handleListConnections(w http.ResponseWriter, _ *http.Request) {

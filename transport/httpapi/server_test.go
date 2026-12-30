@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -621,5 +623,158 @@ func TestHTTPRuntimeConfigAPI(t *testing.T) {
 	hist := hub.LatestN(10, chat.Filter{})
 	if len(hist) != 2 || hist[0].ID != "hist-only" || hist[1].ID != "live-chat" {
 		t.Fatalf("expected only [hist-only, live-chat] in history, got %+v", hist)
+	}
+}
+
+func TestHTTPRuntimeConfigSaveAPI(t *testing.T) {
+	hub := chat.NewHub(chat.Options{HistorySize: 20})
+
+	// Nil runtime config returns 401 without auth and 501 with auth.
+	nilSrv := httptest.NewServer(New(hub, "secret").Handler())
+	defer nilSrv.Close()
+
+	postSave := func(url, token string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, url+"/v1/config/save", nil)
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST /v1/config/save: %v", err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, b
+	}
+
+	if code, _ := postSave(nilSrv.URL, ""); code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without auth, got %d", code)
+	}
+	if code, _ := postSave(nilSrv.URL, "secret"); code != http.StatusNotImplemented {
+		t.Fatalf("expected 501 with nil runtimeCfg, got %d", code)
+	}
+
+	cfg := config.Config{
+		Server: config.ServerConfig{
+			HTTPAddr:   ":18080",
+			GRPCAddr:   ":19090",
+			AdminToken: "secret-admin-token",
+		},
+		Hub:    config.HubConfig{HistorySize: 20},
+		Emotes: config.EmotesConfig{Enabled: false, TTL: time.Hour},
+		Media:  config.MediaConfig{Enabled: false, MaxBytes: 5 << 20, Secret: "secret-media-hmac"},
+		Platforms: config.PlatformConfig{
+			Twitch:  config.TwitchConfig{Enabled: true, Channels: []string{"static_ch"}, Username: "bot", OAuthToken: "oauth:secret-twitch"},
+			YouTube: config.YouTubeConfig{VideoIDs: []string{"vid123"}, PollInterval: 3 * time.Second, APIKey: "secret-yt-key", OAuthToken: "secret-yt-oauth"},
+			Kick:    config.KickConfig{ChatroomIDs: []string{"98765"}, UserAccessToken: "secret-kick-token"},
+		},
+	}
+	rtCfg := config.NewRuntimeConfigManager(cfg, config.RuntimeConfigHooks{})
+	srv := New(hub, "secret-admin-token")
+	srv.SetRuntimeConfig(rtCfg)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Auth required on POST /v1/config/save.
+	if code, _ := postSave(ts.URL, ""); code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", code)
+	}
+	if code, _ := postSave(ts.URL, "wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with wrong token, got %d", code)
+	}
+
+	// Missing CONFIG_PATH -> 409 Conflict.
+	if code, body := postSave(ts.URL, "secret-admin-token"); code != http.StatusConflict {
+		t.Fatalf("expected 409 when configPath unset, got %d: %s", code, string(body))
+	}
+
+	dir := t.TempDir()
+
+	// Read-only file -> 409 Conflict.
+	roPath := filepath.Join(dir, "readonly.yaml")
+	if err := os.WriteFile(roPath, []byte("hub:\n  history_size: 20\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile roPath: %v", err)
+	}
+	if err := os.Chmod(roPath, 0o444); err != nil {
+		t.Fatalf("Chmod roPath: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roPath, 0o600) })
+	rtCfg.SetConfigPath(roPath)
+	if code, body := postSave(ts.URL, "secret-admin-token"); code != http.StatusConflict {
+		t.Fatalf("expected 409 on read-only file, got %d: %s", code, string(body))
+	}
+
+	// Symlink target -> 409 Conflict.
+	t.Run("symlink_readonly", func(t *testing.T) {
+		targetPath := filepath.Join(dir, "target.yaml")
+		if err := os.WriteFile(targetPath, []byte("hub:\n  history_size: 20\n"), 0o600); err != nil {
+			t.Fatalf("WriteFile targetPath: %v", err)
+		}
+		linkPath := filepath.Join(dir, "link.yaml")
+		if err := os.Symlink(targetPath, linkPath); err != nil {
+			t.Skipf("symlinks unsupported in this environment: %v", err)
+		}
+		rtCfg.SetConfigPath(linkPath)
+		if code, body := postSave(ts.URL, "secret-admin-token"); code != http.StatusConflict {
+			t.Fatalf("expected 409 on symlink target, got %d: %s", code, string(body))
+		}
+	})
+
+	// Patch runtime config and save to writable path -> 200 and clean roundtrip.
+	savePath := filepath.Join(dir, "config.yaml")
+	rtCfg.SetConfigPath(savePath)
+
+	patchReq, _ := http.NewRequest(http.MethodPatch, ts.URL+"/v1/config", bytes.NewBufferString(`{"filter":{"blocked_words":["spamword"]},"media":{"enabled":true}}`))
+	patchReq.Header.Set("Authorization", "Bearer secret-admin-token")
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchRes, err := http.DefaultClient.Do(patchReq)
+	if err != nil {
+		t.Fatalf("PATCH /v1/config: %v", err)
+	}
+	_ = patchRes.Body.Close()
+	if patchRes.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH /v1/config = %d", patchRes.StatusCode)
+	}
+
+	code, body := postSave(ts.URL, "secret-admin-token")
+	if code != http.StatusOK {
+		t.Fatalf("expected 200 on valid save, got %d: %s", code, string(body))
+	}
+	var saveResp struct {
+		OK   bool   `json:"ok"`
+		File string `json:"file"`
+	}
+	if err := json.Unmarshal(body, &saveResp); err != nil {
+		t.Fatalf("decode save response: %v", err)
+	}
+	if !saveResp.OK || saveResp.File != "config.yaml" {
+		t.Fatalf("unexpected save response: %+v", saveResp)
+	}
+
+	raw, err := os.ReadFile(savePath)
+	if err != nil {
+		t.Fatalf("ReadFile(savePath): %v", err)
+	}
+	for _, secret := range []string{"secret-admin-token", "secret-media-hmac", "oauth:secret-twitch", "secret-yt-key", "secret-yt-oauth", "secret-kick-token", "admin_token", "oauth_token", "api_key", "user_access_token"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("saved YAML leaked %q", secret)
+		}
+	}
+
+	loaded, err := config.Load(savePath)
+	if err != nil {
+		t.Fatalf("config.Load(savePath): %v", err)
+	}
+	if !loaded.Media.Enabled || len(loaded.Filter.BlockedWords) != 1 || loaded.Filter.BlockedWords[0] != "spamword" {
+		t.Fatalf("loaded config mismatch: media=%+v filter=%+v", loaded.Media, loaded.Filter)
+	}
+	if len(loaded.Platforms.Twitch.Channels) != 1 || loaded.Platforms.Twitch.Channels[0] != "static_ch" ||
+		len(loaded.Platforms.YouTube.VideoIDs) != 1 || loaded.Platforms.YouTube.VideoIDs[0] != "vid123" ||
+		len(loaded.Platforms.Kick.ChatroomIDs) != 1 || loaded.Platforms.Kick.ChatroomIDs[0] != "98765" {
+		t.Fatalf("loaded static platform targets mismatch: %+v", loaded.Platforms)
 	}
 }

@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -12,6 +13,11 @@ import (
 	"time"
 
 	"github.com/zukarusan/streamchat-gateway/chat"
+)
+
+var (
+	ErrNoConfigPath   = errors.New("no config file path configured")
+	ErrConfigReadOnly = errors.New("config file is read-only")
 )
 
 const (
@@ -161,10 +167,15 @@ type RuntimeConfigHooks struct {
 
 // RuntimeConfigManager holds non-secret runtime settings and applies validated patches atomically.
 type RuntimeConfigManager struct {
-	applyMu sync.Mutex
-	mu      sync.RWMutex
-	cfg     RuntimeConfig
-	hooks   RuntimeConfigHooks
+	applyMu            sync.Mutex
+	mu                 sync.RWMutex
+	cfg                RuntimeConfig
+	hooks              RuntimeConfigHooks
+	configPath         string
+	twitchChannels     []string
+	youtubeVideoIDs    []string
+	youtubeLiveChatIDs []string
+	kickChatroomIDs    []string
 }
 
 // NewRuntimeConfigManager initializes an in-memory runtime config manager from startup Config without retaining secrets.
@@ -239,9 +250,20 @@ func NewRuntimeConfigManager(cfg Config, hooks RuntimeConfigHooks) *RuntimeConfi
 	}
 
 	return &RuntimeConfigManager{
-		cfg:   rt,
-		hooks: hooks,
+		cfg:                rt,
+		hooks:              hooks,
+		twitchChannels:     normalizeStrings(cfg.Platforms.Twitch.Channels),
+		youtubeVideoIDs:    normalizeStrings(cfg.Platforms.YouTube.VideoIDs),
+		youtubeLiveChatIDs: normalizeStrings(cfg.Platforms.YouTube.LiveChatIDs),
+		kickChatroomIDs:    normalizeStrings(cfg.Platforms.Kick.ChatroomIDs),
 	}
+}
+
+// SetConfigPath sets the YAML config path used by Save (must come from -config or CONFIG_PATH).
+func (m *RuntimeConfigManager) SetConfigPath(path string) {
+	m.mu.Lock()
+	m.configPath = strings.TrimSpace(path)
+	m.mu.Unlock()
 }
 
 // Snapshot returns a deep copy of the current non-secret runtime configuration.
