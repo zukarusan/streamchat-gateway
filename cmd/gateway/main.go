@@ -25,6 +25,7 @@ import (
 	"github.com/zukarusan/streamchat-gateway/emote"
 	chatv1 "github.com/zukarusan/streamchat-gateway/gen/chat/v1"
 	"github.com/zukarusan/streamchat-gateway/media"
+	"github.com/zukarusan/streamchat-gateway/storage/sqlite"
 	"github.com/zukarusan/streamchat-gateway/transport/grpcapi"
 	"github.com/zukarusan/streamchat-gateway/transport/httpapi"
 	"github.com/zukarusan/streamchat-gateway/transport/wsapi"
@@ -52,10 +53,30 @@ func run(cfgPath string, logger *slog.Logger) error {
 		return fmt.Errorf("build ingress policy: %w", err)
 	}
 
+	var store chat.Store
+	if cfg.Storage.Driver == "sqlite" {
+		sqliteStore, err := sqlite.Open(sqlite.Options{
+			Path:          cfg.Storage.SQLite.Path,
+			WALMode:       cfg.Storage.SQLite.WALMode,
+			RetentionDays: cfg.Storage.SQLite.RetentionDays,
+			Logger:        logger,
+		})
+		if err != nil {
+			return fmt.Errorf("open sqlite store: %w", err)
+		}
+		store = sqliteStore
+		defer func() {
+			if err := store.Close(); err != nil {
+				logger.Error("close sqlite store", "err", err)
+			}
+		}()
+	}
+
 	hub := chat.NewHub(chat.Options{
 		HistorySize:   cfg.Hub.HistorySize,
 		IngressPolicy: policy,
 		PublishFilter: cfg.PubSub.PublishFilter,
+		Store:         store,
 		Logger:        logger,
 	})
 

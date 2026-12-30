@@ -90,7 +90,7 @@ func TestRuntimeConfigSnapshotContainsNoSecrets(t *testing.T) {
 		}
 	}
 
-	if snap.RestartRequired.HTTPAddr != ":18080" || snap.RestartRequired.GRPCAddr != ":19090" || snap.RestartRequired.HistorySize != 2000 {
+	if snap.RestartRequired.HTTPAddr != ":18080" || snap.RestartRequired.GRPCAddr != ":19090" || snap.RestartRequired.HistorySize != 2000 || snap.RestartRequired.StorageDriver != "memory" {
 		t.Fatalf("unexpected restart_required: %+v", snap.RestartRequired)
 	}
 	if snap.Emotes.TTL != "1h0m0s" || snap.Platforms.YouTube.PollInterval != "3s" {

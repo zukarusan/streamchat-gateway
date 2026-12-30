@@ -327,11 +327,19 @@ func (s *Server) handleGetChats(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "from must not be after to")
 		return
 	}
+	beforeID := strings.TrimSpace(q.Get("before_id"))
+	if beforeID != "" && (window > 0 || !from.IsZero() || !to.IsZero()) {
+		writeError(w, http.StatusBadRequest, "cannot combine before_id with window or from/to")
+		return
+	}
 
 	var msgs []chat.Message
-	if !from.IsZero() || !to.IsZero() {
+	switch {
+	case beforeID != "":
+		msgs = s.hub.QueryBefore(beforeID, limit, ParseFilter(r))
+	case !from.IsZero() || !to.IsZero():
 		msgs = s.hub.QueryRange(limit, from, to, ParseFilter(r))
-	} else {
+	default:
 		msgs = s.hub.Query(limit, window, ParseFilter(r))
 	}
 	if msgs == nil {

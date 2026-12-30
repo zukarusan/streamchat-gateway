@@ -13,11 +13,23 @@ import (
 type Config struct {
 	Server    ServerConfig   `mapstructure:"server"`
 	Hub       HubConfig      `mapstructure:"hub"`
+	Storage   StorageConfig  `mapstructure:"storage"`
 	Filter    FilterConfig   `mapstructure:"filter"`
 	PubSub    PubSubConfig   `mapstructure:"pubsub"`
 	Emotes    EmotesConfig   `mapstructure:"emotes"`
 	Media     MediaConfig    `mapstructure:"media"`
 	Platforms PlatformConfig `mapstructure:"platforms"`
+}
+
+type StorageConfig struct {
+	Driver string       `mapstructure:"driver"`
+	SQLite SQLiteConfig `mapstructure:"sqlite"`
+}
+
+type SQLiteConfig struct {
+	Path          string `mapstructure:"path"`
+	WALMode       bool   `mapstructure:"wal_mode"`
+	RetentionDays int    `mapstructure:"retention_days"`
 }
 
 type EmotesConfig struct {
@@ -88,6 +100,10 @@ func Load(path string) (Config, error) {
 	v.SetDefault("server.http_addr", ":18080")
 	v.SetDefault("server.grpc_addr", ":19090")
 	v.SetDefault("hub.history_size", 2000)
+	v.SetDefault("storage.driver", "memory")
+	v.SetDefault("storage.sqlite.path", "./data/streamchat.db")
+	v.SetDefault("storage.sqlite.wal_mode", true)
+	v.SetDefault("storage.sqlite.retention_days", 7)
 	v.SetDefault("emotes.enabled", false)
 	v.SetDefault("emotes.ttl", time.Hour)
 	v.SetDefault("media.enabled", false)
@@ -100,15 +116,19 @@ func Load(path string) (Config, error) {
 
 	// Bind common flat secret env vars for K8s Secret envFrom convenience.
 	envBindings := map[string]string{
-		"server.http_addr":                 "HTTP_ADDR",
-		"server.grpc_addr":                 "GRPC_ADDR",
-		"server.admin_token":               "ADMIN_TOKEN",
-		"media.secret":                     "MEDIA_PROXY_SECRET",
-		"platforms.twitch.oauth_token":     "TWITCH_OAUTH_TOKEN",
+		"server.http_addr":                   "HTTP_ADDR",
+		"server.grpc_addr":                   "GRPC_ADDR",
+		"server.admin_token":                 "ADMIN_TOKEN",
+		"storage.driver":                     "STORAGE_DRIVER",
+		"storage.sqlite.path":                "STORAGE_SQLITE_PATH",
+		"storage.sqlite.wal_mode":            "STORAGE_SQLITE_WAL_MODE",
+		"storage.sqlite.retention_days":      "STORAGE_SQLITE_RETENTION_DAYS",
+		"media.secret":                       "MEDIA_PROXY_SECRET",
+		"platforms.twitch.oauth_token":       "TWITCH_OAUTH_TOKEN",
 		"platforms.youtube.use_official_api": "YOUTUBE_USE_OFFICIAL_API",
 		"platforms.youtube.api_key":          "YOUTUBE_API_KEY",
-		"platforms.youtube.oauth_token":    "YOUTUBE_OAUTH_TOKEN",
-		"platforms.kick.user_access_token": "KICK_USER_ACCESS_TOKEN",
+		"platforms.youtube.oauth_token":      "YOUTUBE_OAUTH_TOKEN",
+		"platforms.kick.user_access_token":   "KICK_USER_ACCESS_TOKEN",
 	}
 	for key, env := range envBindings {
 		if err := v.BindEnv(key, env); err != nil {
@@ -127,5 +147,23 @@ func Load(path string) (Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return Config{}, fmt.Errorf("unmarshal config: %w", err)
 	}
+
+	cfg.Storage.Driver = strings.ToLower(strings.TrimSpace(cfg.Storage.Driver))
+	if cfg.Storage.Driver == "" {
+		cfg.Storage.Driver = "memory"
+	}
+	switch cfg.Storage.Driver {
+	case "memory":
+	case "sqlite":
+		if strings.TrimSpace(cfg.Storage.SQLite.Path) == "" {
+			return Config{}, fmt.Errorf("invalid storage.sqlite.path: must not be empty when storage.driver is \"sqlite\"")
+		}
+	default:
+		return Config{}, fmt.Errorf("invalid storage.driver %q: must be \"memory\" or \"sqlite\"", cfg.Storage.Driver)
+	}
+	if cfg.Storage.SQLite.RetentionDays < 0 {
+		return Config{}, fmt.Errorf("invalid storage.sqlite.retention_days %d: must be >= 0", cfg.Storage.SQLite.RetentionDays)
+	}
+
 	return cfg, nil
 }

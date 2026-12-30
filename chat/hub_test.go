@@ -234,3 +234,155 @@ func TestHubRuntimeFilterAndPublishFilterSwap(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+type stubStore struct {
+	mu          sync.Mutex
+	msgs        []Message
+	recs        map[string]Recording
+	failQueries bool
+}
+
+func (s *stubStore) AppendMessage(m Message) {
+	s.mu.Lock()
+	s.msgs = append(s.msgs, m)
+	s.mu.Unlock()
+}
+
+func (s *stubStore) QueryBefore(beforeID string, limit int, f Filter) ([]Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failQueries {
+		return nil, errors.New("store unavailable")
+	}
+	end := len(s.msgs)
+	if beforeID != "" {
+		found := false
+		for i := len(s.msgs) - 1; i >= 0; i-- {
+			if s.msgs[i].ID == beforeID {
+				end = i
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, nil
+		}
+	}
+	var rev []Message
+	for i := end - 1; i >= 0; i-- {
+		if !f.Matches(s.msgs[i]) {
+			continue
+		}
+		rev = append(rev, s.msgs[i])
+		if limit > 0 && len(rev) >= limit {
+			break
+		}
+	}
+	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+		rev[i], rev[j] = rev[j], rev[i]
+	}
+	return rev, nil
+}
+
+func (s *stubStore) QueryRange(from, to time.Time, f Filter) ([]Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failQueries {
+		return nil, errors.New("store unavailable")
+	}
+	var out []Message
+	for _, m := range s.msgs {
+		if !from.IsZero() && m.Timestamp.Before(from) {
+			continue
+		}
+		if !to.IsZero() && m.Timestamp.After(to) {
+			continue
+		}
+		if f.Matches(m) {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func (s *stubStore) SaveRecording(rec Recording) {
+	s.mu.Lock()
+	if s.recs == nil {
+		s.recs = make(map[string]Recording)
+	}
+	s.recs[rec.ID] = rec
+	s.mu.Unlock()
+}
+
+func (s *stubStore) GetRecording(id string) (Recording, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.recs[id]
+	return rec, ok, nil
+}
+
+func (s *stubStore) Close() error { return nil }
+
+func TestHubQueryBeforeMemoryAndStoreFallback(t *testing.T) {
+	// Pure memory ring buffer pagination.
+	memHub := NewHub(Options{HistorySize: 5})
+	base := time.Date(2026, 12, 30, 1, 0, 0, 0, time.UTC)
+	for i, id := range []string{"m1", "m2", "m3", "m4"} {
+		memHub.Publish(Message{
+			ID:        id,
+			Platform:  PlatformTwitch,
+			Username:  "u",
+			Text:      id,
+			Timestamp: base.Add(time.Duration(i) * time.Second),
+		})
+	}
+	p1 := memHub.QueryBefore("", 2, Filter{})
+	if len(p1) != 2 || p1[0].ID != "m3" || p1[1].ID != "m4" {
+		t.Fatalf("memory page 1 = %+v, want [m3, m4]", p1)
+	}
+	p2 := memHub.QueryBefore("m3", 2, Filter{})
+	if len(p2) != 2 || p2[0].ID != "m1" || p2[1].ID != "m2" {
+		t.Fatalf("memory page 2 = %+v, want [m1, m2]", p2)
+	}
+	if empty := memHub.QueryBefore("m1", 2, Filter{}); len(empty) != 0 {
+		t.Fatalf("expected empty after oldest, got %+v", empty)
+	}
+
+	// Store-backed Hub: ring buffer size 2 holds [m3, m4], store holds [m1..m4].
+	store := &stubStore{}
+	h := NewHub(Options{HistorySize: 2, Store: store})
+	for i, id := range []string{"m1", "m2", "m3", "m4"} {
+		h.Publish(Message{
+			ID:        id,
+			Platform:  PlatformTwitch,
+			Username:  "u",
+			Text:      id,
+			Timestamp: base.Add(time.Duration(i) * time.Second),
+		})
+	}
+
+	older := h.QueryBefore("m3", 2, Filter{})
+	if len(older) != 2 || older[0].ID != "m1" || older[1].ID != "m2" {
+		t.Fatalf("store QueryBefore = %+v, want [m1, m2]", older)
+	}
+
+	// Between spanning older than ring buffer delegates to store.
+	span := h.Between(base, base.Add(3*time.Second), Filter{})
+	if len(span) != 4 || span[0].ID != "m1" || span[3].ID != "m4" {
+		t.Fatalf("store Between = %+v, want [m1..m4]", span)
+	}
+
+	// Store failure falls back cleanly to ring buffer.
+	store.failQueries = true
+	fb := h.QueryBefore("", 2, Filter{})
+	if len(fb) != 2 || fb[0].ID != "m3" || fb[1].ID != "m4" {
+		t.Fatalf("fallback QueryBefore = %+v, want [m3, m4]", fb)
+	}
+
+	// Recording persisted to store is retrievable even when absent from memory map.
+	store.SaveRecording(Recording{ID: "persisted-rec", Done: true, Messages: []Message{{ID: "m1"}}})
+	rec, ok := h.GetRecording("persisted-rec")
+	if !ok || !rec.Done || len(rec.Messages) != 1 || rec.Messages[0].ID != "m1" {
+		t.Fatalf("GetRecording store fallback = %+v, ok=%v", rec, ok)
+	}
+}

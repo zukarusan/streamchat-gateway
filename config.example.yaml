@@ -6,6 +6,13 @@ server:
 hub:
   history_size: 2000
 
+storage:
+  driver: "memory" # "memory" (default, ring buffer only) or "sqlite" (hybrid ring buffer + persistent SQLite)
+  sqlite:
+    path: "./data/streamchat.db"
+    wal_mode: true
+    retention_days: 7 # 0 = keep forever
+
 # Ecosystem-only chat filters (drop matching messages before storage & pub/sub).
 filter:
   blocked_users:
