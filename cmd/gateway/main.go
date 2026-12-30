@@ -58,8 +58,21 @@ func run(cfgPath string, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var enabled []chat.Platform
+	register := func(a chat.Adapter) {
+		p := a.Platform()
+		hub.Register(a)
+		enabled = append(enabled, p)
+		hub.SetServiceStatus(initialServiceStatus(p, chat.StateConnecting))
+	}
+	defer func() {
+		for _, p := range enabled {
+			hub.SetServiceStatus(initialServiceStatus(p, chat.StateNotConnected))
+		}
+	}()
+
 	if cfg.Platforms.Twitch.Enabled {
-		hub.Register(twitch.New(twitch.Config{
+		register(twitch.New(twitch.Config{
 			Channels:   cfg.Platforms.Twitch.Channels,
 			Username:   cfg.Platforms.Twitch.Username,
 			OAuthToken: cfg.Platforms.Twitch.OAuthToken,
@@ -78,7 +91,7 @@ func run(cfgPath string, logger *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("init youtube adapter: %w", err)
 		}
-		hub.Register(ytAdp)
+		register(ytAdp)
 	}
 	if cfg.Platforms.Kick.Enabled {
 		kickAdp, err := kick.New(kick.Config{
@@ -90,7 +103,7 @@ func run(cfgPath string, logger *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("init kick adapter: %w", err)
 		}
-		hub.Register(kickAdp)
+		register(kickAdp)
 	}
 
 	go hub.Start(ctx)
@@ -131,4 +144,16 @@ func run(cfgPath string, logger *slog.Logger) error {
 	_ = httpSrv.Shutdown(shutdownCtx)
 	grpcSrv.GracefulStop()
 	return nil
+}
+
+func initialServiceStatus(p chat.Platform, state chat.ConnectionState) chat.ServiceStatus {
+	return chat.ServiceStatus{
+		TypeID:          string(p),
+		InstanceID:      "default",
+		Name:            string(p),
+		Enabled:         true,
+		ConnectionState: state,
+		Viewers:         -1,
+		Followers:       -1,
+	}
 }

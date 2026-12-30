@@ -794,6 +794,202 @@ func (x *GetRecordingResponse) GetRecording() *Recording {
 	return nil
 }
 
+type ServiceStatus struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	TypeId                string                 `protobuf:"bytes,1,opt,name=type_id,json=typeId,proto3" json:"type_id,omitempty"`
+	InstanceId            string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	Name                  string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Enabled               bool                   `protobuf:"varint,4,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	ConnectionState       string                 `protobuf:"bytes,5,opt,name=connection_state,json=connectionState,proto3" json:"connection_state,omitempty"`
+	Viewers               int64                  `protobuf:"varint,6,opt,name=viewers,proto3" json:"viewers,omitempty"`
+	ViewersCounterEnabled bool                   `protobuf:"varint,7,opt,name=viewers_counter_enabled,json=viewersCounterEnabled,proto3" json:"viewers_counter_enabled,omitempty"`
+	Followers             int64                  `protobuf:"varint,8,opt,name=followers,proto3" json:"followers,omitempty"`
+	Detail                string                 `protobuf:"bytes,9,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *ServiceStatus) Reset() {
+	*x = ServiceStatus{}
+	mi := &file_chat_v1_chat_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServiceStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServiceStatus) ProtoMessage() {}
+
+func (x *ServiceStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_chat_v1_chat_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServiceStatus.ProtoReflect.Descriptor instead.
+func (*ServiceStatus) Descriptor() ([]byte, []int) {
+	return file_chat_v1_chat_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ServiceStatus) GetTypeId() string {
+	if x != nil {
+		return x.TypeId
+	}
+	return ""
+}
+
+func (x *ServiceStatus) GetInstanceId() string {
+	if x != nil {
+		return x.InstanceId
+	}
+	return ""
+}
+
+func (x *ServiceStatus) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ServiceStatus) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *ServiceStatus) GetConnectionState() string {
+	if x != nil {
+		return x.ConnectionState
+	}
+	return ""
+}
+
+func (x *ServiceStatus) GetViewers() int64 {
+	if x != nil {
+		return x.Viewers
+	}
+	return 0
+}
+
+func (x *ServiceStatus) GetViewersCounterEnabled() bool {
+	if x != nil {
+		return x.ViewersCounterEnabled
+	}
+	return false
+}
+
+func (x *ServiceStatus) GetFollowers() int64 {
+	if x != nil {
+		return x.Followers
+	}
+	return 0
+}
+
+func (x *ServiceStatus) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+type GetStateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetStateRequest) Reset() {
+	*x = GetStateRequest{}
+	mi := &file_chat_v1_chat_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetStateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetStateRequest) ProtoMessage() {}
+
+func (x *GetStateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_chat_v1_chat_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetStateRequest.ProtoReflect.Descriptor instead.
+func (*GetStateRequest) Descriptor() ([]byte, []int) {
+	return file_chat_v1_chat_proto_rawDescGZIP(), []int{14}
+}
+
+type GetStateResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Services      []*ServiceStatus       `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
+	Viewers       int64                  `protobuf:"varint,2,opt,name=viewers,proto3" json:"viewers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetStateResponse) Reset() {
+	*x = GetStateResponse{}
+	mi := &file_chat_v1_chat_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetStateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetStateResponse) ProtoMessage() {}
+
+func (x *GetStateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_chat_v1_chat_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetStateResponse.ProtoReflect.Descriptor instead.
+func (*GetStateResponse) Descriptor() ([]byte, []int) {
+	return file_chat_v1_chat_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *GetStateResponse) GetServices() []*ServiceStatus {
+	if x != nil {
+		return x.Services
+	}
+	return nil
+}
+
+func (x *GetStateResponse) GetViewers() int64 {
+	if x != nil {
+		return x.Viewers
+	}
+	return 0
+}
+
 var File_chat_v1_chat_proto protoreflect.FileDescriptor
 
 const file_chat_v1_chat_proto_rawDesc = "" +
@@ -854,13 +1050,29 @@ const file_chat_v1_chat_proto_rawDesc = "" +
 	"\x13GetRecordingRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"H\n" +
 	"\x14GetRecordingResponse\x120\n" +
-	"\trecording\x18\x01 \x01(\v2\x12.chat.v1.RecordingR\trecording2\x82\x03\n" +
+	"\trecording\x18\x01 \x01(\v2\x12.chat.v1.RecordingR\trecording\"\xaa\x02\n" +
+	"\rServiceStatus\x12\x17\n" +
+	"\atype_id\x18\x01 \x01(\tR\x06typeId\x12\x1f\n" +
+	"\vinstance_id\x18\x02 \x01(\tR\n" +
+	"instanceId\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x18\n" +
+	"\aenabled\x18\x04 \x01(\bR\aenabled\x12)\n" +
+	"\x10connection_state\x18\x05 \x01(\tR\x0fconnectionState\x12\x18\n" +
+	"\aviewers\x18\x06 \x01(\x03R\aviewers\x126\n" +
+	"\x17viewers_counter_enabled\x18\a \x01(\bR\x15viewersCounterEnabled\x12\x1c\n" +
+	"\tfollowers\x18\b \x01(\x03R\tfollowers\x12\x16\n" +
+	"\x06detail\x18\t \x01(\tR\x06detail\"\x11\n" +
+	"\x0fGetStateRequest\"`\n" +
+	"\x10GetStateResponse\x122\n" +
+	"\bservices\x18\x01 \x03(\v2\x16.chat.v1.ServiceStatusR\bservices\x12\x18\n" +
+	"\aviewers\x18\x02 \x01(\x03R\aviewers2\xc3\x03\n" +
 	"\x12ChatGatewayService\x12?\n" +
 	"\bGetChats\x12\x18.chat.v1.GetChatsRequest\x1a\x19.chat.v1.GetChatsResponse\x12J\n" +
 	"\vStreamChats\x12\x1b.chat.v1.StreamChatsRequest\x1a\x1c.chat.v1.StreamChatsResponse0\x01\x12?\n" +
 	"\bSendChat\x12\x18.chat.v1.SendChatRequest\x1a\x19.chat.v1.SendChatResponse\x12Q\n" +
 	"\x0eStartRecording\x12\x1e.chat.v1.StartRecordingRequest\x1a\x1f.chat.v1.StartRecordingResponse\x12K\n" +
-	"\fGetRecording\x12\x1c.chat.v1.GetRecordingRequest\x1a\x1d.chat.v1.GetRecordingResponseB<Z:github.com/zukarusan/streamchat-gateway/gen/chat/v1;chatv1b\x06proto3"
+	"\fGetRecording\x12\x1c.chat.v1.GetRecordingRequest\x1a\x1d.chat.v1.GetRecordingResponse\x12?\n" +
+	"\bGetState\x12\x18.chat.v1.GetStateRequest\x1a\x19.chat.v1.GetStateResponseB<Z:github.com/zukarusan/streamchat-gateway/gen/chat/v1;chatv1b\x06proto3"
 
 var (
 	file_chat_v1_chat_proto_rawDescOnce sync.Once
@@ -874,7 +1086,7 @@ func file_chat_v1_chat_proto_rawDescGZIP() []byte {
 	return file_chat_v1_chat_proto_rawDescData
 }
 
-var file_chat_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_chat_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_chat_v1_chat_proto_goTypes = []any{
 	(*ChatMessage)(nil),            // 0: chat.v1.ChatMessage
 	(*ChatFilter)(nil),             // 1: chat.v1.ChatFilter
@@ -889,40 +1101,46 @@ var file_chat_v1_chat_proto_goTypes = []any{
 	(*StartRecordingResponse)(nil), // 10: chat.v1.StartRecordingResponse
 	(*GetRecordingRequest)(nil),    // 11: chat.v1.GetRecordingRequest
 	(*GetRecordingResponse)(nil),   // 12: chat.v1.GetRecordingResponse
-	nil,                            // 13: chat.v1.ChatMessage.MetaEntry
-	(*timestamppb.Timestamp)(nil),  // 14: google.protobuf.Timestamp
+	(*ServiceStatus)(nil),          // 13: chat.v1.ServiceStatus
+	(*GetStateRequest)(nil),        // 14: chat.v1.GetStateRequest
+	(*GetStateResponse)(nil),       // 15: chat.v1.GetStateResponse
+	nil,                            // 16: chat.v1.ChatMessage.MetaEntry
+	(*timestamppb.Timestamp)(nil),  // 17: google.protobuf.Timestamp
 }
 var file_chat_v1_chat_proto_depIdxs = []int32{
-	14, // 0: chat.v1.ChatMessage.timestamp:type_name -> google.protobuf.Timestamp
-	13, // 1: chat.v1.ChatMessage.meta:type_name -> chat.v1.ChatMessage.MetaEntry
+	17, // 0: chat.v1.ChatMessage.timestamp:type_name -> google.protobuf.Timestamp
+	16, // 1: chat.v1.ChatMessage.meta:type_name -> chat.v1.ChatMessage.MetaEntry
 	1,  // 2: chat.v1.GetChatsRequest.filter:type_name -> chat.v1.ChatFilter
-	14, // 3: chat.v1.GetChatsRequest.from:type_name -> google.protobuf.Timestamp
-	14, // 4: chat.v1.GetChatsRequest.to:type_name -> google.protobuf.Timestamp
+	17, // 3: chat.v1.GetChatsRequest.from:type_name -> google.protobuf.Timestamp
+	17, // 4: chat.v1.GetChatsRequest.to:type_name -> google.protobuf.Timestamp
 	0,  // 5: chat.v1.GetChatsResponse.messages:type_name -> chat.v1.ChatMessage
 	1,  // 6: chat.v1.StreamChatsRequest.filter:type_name -> chat.v1.ChatFilter
 	0,  // 7: chat.v1.StreamChatsResponse.message:type_name -> chat.v1.ChatMessage
-	14, // 8: chat.v1.Recording.start_at:type_name -> google.protobuf.Timestamp
-	14, // 9: chat.v1.Recording.end_at:type_name -> google.protobuf.Timestamp
+	17, // 8: chat.v1.Recording.start_at:type_name -> google.protobuf.Timestamp
+	17, // 9: chat.v1.Recording.end_at:type_name -> google.protobuf.Timestamp
 	0,  // 10: chat.v1.Recording.messages:type_name -> chat.v1.ChatMessage
-	14, // 11: chat.v1.StartRecordingRequest.start_at:type_name -> google.protobuf.Timestamp
+	17, // 11: chat.v1.StartRecordingRequest.start_at:type_name -> google.protobuf.Timestamp
 	1,  // 12: chat.v1.StartRecordingRequest.filter:type_name -> chat.v1.ChatFilter
 	8,  // 13: chat.v1.StartRecordingResponse.recording:type_name -> chat.v1.Recording
 	8,  // 14: chat.v1.GetRecordingResponse.recording:type_name -> chat.v1.Recording
-	2,  // 15: chat.v1.ChatGatewayService.GetChats:input_type -> chat.v1.GetChatsRequest
-	4,  // 16: chat.v1.ChatGatewayService.StreamChats:input_type -> chat.v1.StreamChatsRequest
-	6,  // 17: chat.v1.ChatGatewayService.SendChat:input_type -> chat.v1.SendChatRequest
-	9,  // 18: chat.v1.ChatGatewayService.StartRecording:input_type -> chat.v1.StartRecordingRequest
-	11, // 19: chat.v1.ChatGatewayService.GetRecording:input_type -> chat.v1.GetRecordingRequest
-	3,  // 20: chat.v1.ChatGatewayService.GetChats:output_type -> chat.v1.GetChatsResponse
-	5,  // 21: chat.v1.ChatGatewayService.StreamChats:output_type -> chat.v1.StreamChatsResponse
-	7,  // 22: chat.v1.ChatGatewayService.SendChat:output_type -> chat.v1.SendChatResponse
-	10, // 23: chat.v1.ChatGatewayService.StartRecording:output_type -> chat.v1.StartRecordingResponse
-	12, // 24: chat.v1.ChatGatewayService.GetRecording:output_type -> chat.v1.GetRecordingResponse
-	20, // [20:25] is the sub-list for method output_type
-	15, // [15:20] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	13, // 15: chat.v1.GetStateResponse.services:type_name -> chat.v1.ServiceStatus
+	2,  // 16: chat.v1.ChatGatewayService.GetChats:input_type -> chat.v1.GetChatsRequest
+	4,  // 17: chat.v1.ChatGatewayService.StreamChats:input_type -> chat.v1.StreamChatsRequest
+	6,  // 18: chat.v1.ChatGatewayService.SendChat:input_type -> chat.v1.SendChatRequest
+	9,  // 19: chat.v1.ChatGatewayService.StartRecording:input_type -> chat.v1.StartRecordingRequest
+	11, // 20: chat.v1.ChatGatewayService.GetRecording:input_type -> chat.v1.GetRecordingRequest
+	14, // 21: chat.v1.ChatGatewayService.GetState:input_type -> chat.v1.GetStateRequest
+	3,  // 22: chat.v1.ChatGatewayService.GetChats:output_type -> chat.v1.GetChatsResponse
+	5,  // 23: chat.v1.ChatGatewayService.StreamChats:output_type -> chat.v1.StreamChatsResponse
+	7,  // 24: chat.v1.ChatGatewayService.SendChat:output_type -> chat.v1.SendChatResponse
+	10, // 25: chat.v1.ChatGatewayService.StartRecording:output_type -> chat.v1.StartRecordingResponse
+	12, // 26: chat.v1.ChatGatewayService.GetRecording:output_type -> chat.v1.GetRecordingResponse
+	15, // 27: chat.v1.ChatGatewayService.GetState:output_type -> chat.v1.GetStateResponse
+	22, // [22:28] is the sub-list for method output_type
+	16, // [16:22] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_chat_v1_chat_proto_init() }
@@ -936,7 +1154,7 @@ func file_chat_v1_chat_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_chat_v1_chat_proto_rawDesc), len(file_chat_v1_chat_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

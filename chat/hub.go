@@ -56,6 +56,9 @@ type Hub struct {
 	adpMu    sync.RWMutex
 	adapters map[Platform]Adapter
 
+	stateMu  sync.RWMutex
+	services map[string]ServiceStatus
+
 	// shortcut: in-memory recordings map (capped at maxRecordings) resets on restart; move to SQLite/object storage for durable recordings.
 	recMu         sync.RWMutex
 	recordings    map[string]*Recording
@@ -81,6 +84,7 @@ func NewHub(opts Options) *Hub {
 		history:       make([]Message, size),
 		subs:          make(map[uint64]*subscriber),
 		adapters:      make(map[Platform]Adapter),
+		services:      make(map[string]ServiceStatus),
 		recordings:    make(map[string]*Recording),
 		activeRecs:    make(map[string]*activeRecorder),
 	}
@@ -90,6 +94,9 @@ func (h *Hub) Register(a Adapter) {
 	h.adpMu.Lock()
 	h.adapters[a.Platform()] = a
 	h.adpMu.Unlock()
+	if sr, ok := a.(StatusReporter); ok {
+		sr.SetStatusCallback(h.SetServiceStatus)
+	}
 }
 
 // Publish ingests a single message, applies ecosystem filtering, stores it, and broadcasts to matching subscribers.
