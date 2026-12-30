@@ -7,8 +7,8 @@ metadata:
 data:
   config.yaml: |
     server:
-      http_addr: ":8080"
-      grpc_addr: ":9090"
+      http_addr: ":18080"
+      grpc_addr: ":19090"
     hub:
       history_size: 2000
     filter:

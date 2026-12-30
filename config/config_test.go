@@ -38,7 +38,7 @@ platforms:
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Server.HTTPAddr != ":8081" || cfg.Server.GRPCAddr != ":9090" {
+	if cfg.Server.HTTPAddr != ":8081" || cfg.Server.GRPCAddr != ":19090" {
 		t.Fatalf("server = %+v", cfg.Server)
 	}
 	if cfg.Server.AdminToken != "env-secret" || cfg.Platforms.Twitch.OAuthToken != "oauth:abc" {
