@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -50,6 +51,12 @@ type negotiateResponse struct {
 			URL   string `json:"url"`
 			WSURL string `json:"ws_url"`
 		} `json:"connection"`
+		Connections []struct {
+			Provider    string `json:"provider"`
+			Credentials struct {
+				URL string `json:"url"`
+			} `json:"credentials"`
+		} `json:"connections"`
 	} `json:"data"`
 }
 
@@ -84,11 +91,18 @@ type centrifugoEvent struct {
 func (a *Adapter) connectAndReadCentrifugo(ctx context.Context, out chan<- chat.Message) error {
 	httpClient := &http.Client{Timeout: kickHTTPTimeout}
 
-	wsURL, err := a.negotiateCentrifugoURL(ctx, httpClient, a.cfg.ChatroomIDs[0])
+	clientID, err := randomClientID()
+	if err != nil {
+		return fmt.Errorf("generate kick client id: %w", err)
+	}
+	wsURL, err := a.negotiateCentrifugoURL(ctx, httpClient, a.cfg.ChatroomIDs[0], clientID)
 	if err != nil {
 		return err
 	}
-	token := a.fetchCentrifugoToken(ctx, httpClient)
+	token, err := a.fetchCentrifugoToken(ctx, httpClient, clientID)
+	if err != nil {
+		return err
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -162,12 +176,7 @@ func (a *Adapter) connectAndReadCentrifugo(ctx context.Context, out chan<- chat.
 	}
 }
 
-func (a *Adapter) negotiateCentrifugoURL(ctx context.Context, client *http.Client, chatroomID string) (string, error) {
-	clientID, err := randomClientID()
-	if err != nil {
-		return "", fmt.Errorf("generate kick client id: %w", err)
-	}
-
+func (a *Adapter) negotiateCentrifugoURL(ctx context.Context, client *http.Client, chatroomID, clientID string) (string, error) {
 	var bodyReq negotiateRequest
 	bodyReq.Client.ID = clientID
 	bodyReq.Client.Type = "web"
@@ -214,6 +223,22 @@ func parseNegotiateURL(body []byte) (string, error) {
 	if err := json.Unmarshal(trimmed, &res); err != nil {
 		return "", fmt.Errorf("decode kick negotiate response: %w", err)
 	}
+	var fallbackConnURL string
+	for _, c := range res.Data.Connections {
+		u := strings.TrimSpace(c.Credentials.URL)
+		if u == "" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(c.Provider), "centrifugo") {
+			return u, nil
+		}
+		if fallbackConnURL == "" {
+			fallbackConnURL = u
+		}
+	}
+	if fallbackConnURL != "" {
+		return fallbackConnURL, nil
+	}
 	for _, candidate := range []string{
 		res.URL,
 		res.WSURL,
@@ -231,40 +256,47 @@ func parseNegotiateURL(body []byte) (string, error) {
 	return defaultCentrifugoURL, nil
 }
 
-func (a *Adapter) fetchCentrifugoToken(ctx context.Context, client *http.Client) string {
-	endpoint := a.cfg.WebBaseURL + "/api/v1/realtime/auth/connection"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader([]byte("{}")))
+func (a *Adapter) fetchCentrifugoToken(ctx context.Context, client *http.Client, clientID string) (string, error) {
+	payload, err := json.Marshal(struct {
+		ClientID string `json:"client_id"`
+	}{ClientID: clientID})
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("marshal kick realtime auth request: %w", err)
+	}
+
+	endpoint := a.cfg.WebBaseURL + "/api/v1/realtime/auth/connection"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", fmt.Errorf("build kick realtime auth request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		if ctx.Err() == nil {
-			a.logger.Debug("kick realtime auth request failed, continuing without token", "err", err)
-		}
-		return ""
+		return "", fmt.Errorf("kick realtime auth: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		a.logger.Debug("kick realtime auth returned non-2xx, continuing without token", "status", resp.StatusCode)
-		return ""
+		return "", fmt.Errorf("kick realtime auth returned HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxNegotiateBodyBytes))
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("read kick realtime auth response: %w", err)
 	}
 	var res tokenResponse
 	if err := json.Unmarshal(body, &res); err != nil {
-		return ""
+		return "", fmt.Errorf("decode kick realtime auth response: %w", err)
 	}
-	if t := strings.TrimSpace(res.Token); t != "" {
-		return t
+	token := strings.TrimSpace(res.Token)
+	if token == "" {
+		token = strings.TrimSpace(res.Data.Token)
 	}
-	return strings.TrimSpace(res.Data.Token)
+	if token == "" {
+		return "", errors.New("kick realtime auth returned empty token")
+	}
+	return token, nil
 }
 
 func parseCentrifugoLine(line []byte) (chat.Message, bool) {
