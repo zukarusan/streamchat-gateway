@@ -27,7 +27,8 @@
 
 ## Security & Operations
 
-- **Admin auth:** If `server.admin_token` (`ADMIN_TOKEN`) is empty, `POST /v1/admin/send`, `POST /v1/connections`, `DELETE /v1/connections/{id}`, gRPC `SendChat`, `AddConnection`, and `RemoveConnection` allow unauthenticated requests. Always set `ADMIN_TOKEN` outside local development.
+- **Admin auth:** If `server.admin_token` (`ADMIN_TOKEN`) is empty, `POST /v1/admin/send`, `PATCH /v1/config`, `POST /v1/connections`, `DELETE /v1/connections/{id}`, gRPC `SendChat`, `AddConnection`, and `RemoveConnection` allow unauthenticated requests. Always set `ADMIN_TOKEN` outside local development.
+- **Runtime configuration (`GET/PATCH /v1/config`, `v0.1.0-alpha.7`):** Exposes non-secret settings only (`filter`, `pubsub.publish_filter`, `emotes`, `media`, `platforms`) and read-only `restart_required` (`http_addr`, `grpc_addr`, `history_size`). `PATCH /v1/config` requires `ADMIN_TOKEN` Bearer auth when configured, applies updates in-memory only (lost on restart unless persisted in `config.yaml` / ConfigMap), and rejects unknown fields, secret keys (`admin_token`, `media_proxy_secret`, `oauth_token`, `api_key`, `user_access_token`), and `restart_required` fields with `400`. Already-running platform connections keep their existing adapter settings until reconnected; `enabled` toggles and updated platform settings apply to new operations.
 - **TLS:** HTTP and gRPC servers bind plain TCP by default; terminate TLS at a reverse proxy/ingress or add TLS credentials before exposing publicly.
 - **Secrets in Kubernetes:** `deploy/k8s/conf.yaml` holds non-sensitive settings only. Inject tokens/API keys via a Kubernetes `Secret` (`envFrom`).
 

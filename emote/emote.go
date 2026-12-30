@@ -103,6 +103,16 @@ func NewStore(opts ...Option) *Store {
 	return s
 }
 
+// SetTTL updates the cache expiration duration for subsequent refreshes.
+func (s *Store) SetTTL(ttl time.Duration) {
+	if ttl <= 0 {
+		return
+	}
+	s.mu.Lock()
+	s.ttl = ttl
+	s.mu.Unlock()
+}
+
 // RefreshGlobal fetches global emote catalogs from BTTV, FFZ, and 7TV.
 // Fetches are best-effort: one failing provider does not prevent others from updating.
 // When the cache has not expired, RefreshGlobal returns nil without hitting the network.

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -65,8 +66,13 @@ func WithMaxConnections(n int) ConnOption {
 // WithYouTubeLiveChatIDs allows opaque YouTube liveChatId targets when use_official_api is enabled.
 func WithYouTubeLiveChatIDs(enabled bool) ConnOption {
 	return func(m *ConnectionManager) {
-		m.ytLiveChatIDs = enabled
+		m.ytLiveChatIDs.Store(enabled)
 	}
+}
+
+// SetYouTubeLiveChatIDs updates whether runtime YouTube targets expect opaque liveChatIds.
+func (m *ConnectionManager) SetYouTubeLiveChatIDs(enabled bool) {
+	m.ytLiveChatIDs.Store(enabled)
 }
 
 type connEntry struct {
@@ -82,7 +88,7 @@ type ConnectionManager struct {
 	hub           *Hub
 	factory       AdapterFactory
 	maxConns      int
-	ytLiveChatIDs bool
+	ytLiveChatIDs atomic.Bool
 
 	// shortcut: in-memory runtime connections (capped at maxConns) are lost on restart; declare persistent streams in config.yaml or back with storage.
 	mu           sync.Mutex
@@ -142,7 +148,7 @@ func (m *ConnectionManager) Add(platform Platform, rawTarget string) (Connection
 		target string
 		err    error
 	)
-	if platform == PlatformYouTube && m.ytLiveChatIDs {
+	if platform == PlatformYouTube && m.ytLiveChatIDs.Load() {
 		target = strings.TrimSpace(rawTarget)
 		if !youtubeLiveChatIDRe.MatchString(target) {
 			return ConnectionInfo{}, fmt.Errorf("%w: invalid youtube liveChatId %q", ErrInvalidInput, rawTarget)
