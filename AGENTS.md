@@ -35,4 +35,5 @@ Keep packages flat and dependencies pointing inward:
   - Breaking change (`!` or `BREAKING CHANGE:`): bump MAJOR (or MINOR while on `v0.x.y`).
   - `feat`: bump MINOR (or increment pre-release number while in alpha/beta).
   - `fix`, `perf`, `refactor`: bump PATCH (or increment pre-release number while in alpha/beta).
+- **Caveats sync:** On every version tag bump, review and update `CAVEATS.md` if any limitations, shortcuts, or platform caveats changed or were resolved.
 - Never move or delete an already pushed release tag (breaks Go module checksum verification).
