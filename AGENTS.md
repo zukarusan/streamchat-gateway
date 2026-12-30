@@ -25,4 +25,14 @@ Keep packages flat and dependencies pointing inward:
 - **Concurrency:** Use Go channels and goroutines for concurrent platform ingestion and subscriber fan-out. Subscriber sends must remain non-blocking so a slow consumer cannot stall ingestion.
 - **Licensing:** Only add dependencies with permissive open-source licenses (MIT, Apache-2.0, BSD). Do not vendor or fork unlicensed or copyleft (GPL/AGPL) repositories.
 - **Testing:** Any new non-trivial logic (filters, parsers, hub mechanics, transport endpoints, config loaders) requires focused unit tests.
-- **Verification & Releases:** Run `make check` before committing. Use Conventional Commits and SemVer tags (e.g., `v0.1.0-alpha.1`).
+- **Verification:** Run `make check` before committing.
+
+## Versioning & Releases (SemVer 2.0.0)
+
+- Follow **Semantic Versioning 2.0.0** with `v`-prefixed annotated Git tags (required for Go module versioning).
+- **Pre-release progression:** `v0.x.y-alpha.N` -> `v0.x.y-beta.N` -> `v0.x.y-rc.N` -> `v1.0.0`.
+- **Version bumps** driven by Conventional Commits:
+  - Breaking change (`!` or `BREAKING CHANGE:`): bump MAJOR (or MINOR while on `v0.x.y`).
+  - `feat`: bump MINOR (or increment pre-release number while in alpha/beta).
+  - `fix`, `perf`, `refactor`: bump PATCH (or increment pre-release number while in alpha/beta).
+- Never move or delete an already pushed release tag (breaks Go module checksum verification).
