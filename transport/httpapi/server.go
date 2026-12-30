@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,8 @@ func New(hub *chat.Hub, adminToken string) *Server {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /v1/chats", s.handleGetChats)
 	s.mux.HandleFunc("GET /v1/chats/stream", s.handleStreamChats)
+	s.mux.HandleFunc("POST /v1/recordings", s.handleStartRecording)
+	s.mux.HandleFunc("GET /v1/recordings/{id}", s.handleGetRecording)
 	s.mux.HandleFunc("POST /v1/admin/send", s.handleAdminSend)
 	return s
 }
@@ -65,7 +68,38 @@ func (s *Server) handleGetChats(w http.ResponseWriter, r *http.Request) {
 		window = d
 	}
 
-	msgs := s.hub.Query(limit, window, parseFilter(r))
+	var from, to time.Time
+	if raw := q.Get("from"); raw != "" {
+		t, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid from timestamp (use RFC3339, e.g. 2026-12-30T00:00:00Z)")
+			return
+		}
+		from = t.UTC()
+	}
+	if raw := q.Get("to"); raw != "" {
+		t, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid to timestamp (use RFC3339, e.g. 2026-12-30T00:01:00Z)")
+			return
+		}
+		to = t.UTC()
+	}
+	if window > 0 && (!from.IsZero() || !to.IsZero()) {
+		writeError(w, http.StatusBadRequest, "cannot combine window with from/to")
+		return
+	}
+	if !from.IsZero() && !to.IsZero() && from.After(to) {
+		writeError(w, http.StatusBadRequest, "from must not be after to")
+		return
+	}
+
+	var msgs []chat.Message
+	if !from.IsZero() || !to.IsZero() {
+		msgs = s.hub.QueryRange(limit, from, to, parseFilter(r))
+	} else {
+		msgs = s.hub.Query(limit, window, parseFilter(r))
+	}
 	if msgs == nil {
 		msgs = []chat.Message{}
 	}
@@ -107,6 +141,57 @@ func (s *Server) handleStreamChats(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+type startRecordingRequest struct {
+	StartAt  string      `json:"start_at,omitempty"` // RFC3339; empty defaults to now.
+	Duration string      `json:"duration"`           // Go duration, e.g. "1m", "30s".
+	Filter   chat.Filter `json:"filter,omitempty"`
+}
+
+func (s *Server) handleStartRecording(w http.ResponseWriter, r *http.Request) {
+	var req startRecordingRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	dur, err := time.ParseDuration(req.Duration)
+	if err != nil || dur <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid duration (e.g. 1m, 30s)")
+		return
+	}
+	var startAt time.Time
+	if req.StartAt != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, req.StartAt)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid start_at timestamp (use RFC3339)")
+			return
+		}
+		startAt = parsed.UTC()
+	}
+
+	// Recording outlives the HTTP trigger request.
+	rec, err := s.hub.StartRecording(context.Background(), startAt, dur, req.Filter)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	code := http.StatusAccepted
+	if rec.Done {
+		code = http.StatusOK
+	}
+	writeJSON(w, code, rec)
+}
+
+func (s *Server) handleGetRecording(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	rec, ok := s.hub.GetRecording(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "recording not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
 }
 
 type sendRequest struct {

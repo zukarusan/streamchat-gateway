@@ -23,6 +23,7 @@ pubsub:
 platforms:
   youtube:
     enabled: true
+    video_ids: ["dQw4w9WgXcQ"]
     poll_interval: 10s
 `
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
@@ -30,6 +31,7 @@ platforms:
 	}
 	t.Setenv("ADMIN_TOKEN", "env-secret")
 	t.Setenv("TWITCH_OAUTH_TOKEN", "oauth:abc")
+	t.Setenv("YOUTUBE_USE_OFFICIAL_API", "true")
 
 	cfg, err := Load(path)
 	if err != nil {
@@ -41,7 +43,7 @@ platforms:
 	if cfg.Server.AdminToken != "env-secret" || cfg.Platforms.Twitch.OAuthToken != "oauth:abc" {
 		t.Fatalf("env override failed: admin=%q twitch=%q", cfg.Server.AdminToken, cfg.Platforms.Twitch.OAuthToken)
 	}
-	if cfg.Hub.HistorySize != 500 || cfg.Platforms.YouTube.PollInterval != 10*time.Second {
+	if cfg.Hub.HistorySize != 500 || cfg.Platforms.YouTube.PollInterval != 10*time.Second || !cfg.Platforms.YouTube.UseOfficialAPI || len(cfg.Platforms.YouTube.VideoIDs) != 1 {
 		t.Fatalf("hub/yt = %+v %+v", cfg.Hub, cfg.Platforms.YouTube)
 	}
 	if len(cfg.PubSub.PublishFilter.Events) != 2 || cfg.PubSub.PublishFilter.Events[0] != chat.EventSuperchat {

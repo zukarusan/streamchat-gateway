@@ -67,11 +67,13 @@ func run(cfgPath string, logger *slog.Logger) error {
 	}
 	if cfg.Platforms.YouTube.Enabled {
 		ytAdp, err := youtube.New(ctx, youtube.Config{
-			APIKey:       cfg.Platforms.YouTube.APIKey,
-			OAuthToken:   cfg.Platforms.YouTube.OAuthToken,
-			LiveChatIDs:  cfg.Platforms.YouTube.LiveChatIDs,
-			PollInterval: cfg.Platforms.YouTube.PollInterval,
-			Logger:       logger,
+			UseOfficialAPI: cfg.Platforms.YouTube.UseOfficialAPI,
+			VideoIDs:       cfg.Platforms.YouTube.VideoIDs,
+			APIKey:         cfg.Platforms.YouTube.APIKey,
+			OAuthToken:     cfg.Platforms.YouTube.OAuthToken,
+			LiveChatIDs:    cfg.Platforms.YouTube.LiveChatIDs,
+			PollInterval:   cfg.Platforms.YouTube.PollInterval,
+			Logger:         logger,
 		})
 		if err != nil {
 			return fmt.Errorf("init youtube adapter: %w", err)

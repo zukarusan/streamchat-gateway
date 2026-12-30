@@ -36,11 +36,14 @@ platforms:
 
   youtube:
     enabled: false
-    api_key: ""     # override via YOUTUBE_API_KEY
-    oauth_token: "" # override via YOUTUBE_OAUTH_TOKEN (required for admin send)
+    use_official_api: false # false = free InnerTube strategy (default); true = Data API v3 (override via YOUTUBE_USE_OFFICIAL_API)
+    video_ids:
+      - "dQw4w9WgXcQ"       # live video IDs for InnerTube strategy
+    api_key: ""             # override via YOUTUBE_API_KEY (only when use_official_api=true)
+    oauth_token: ""         # override via YOUTUBE_OAUTH_TOKEN (required for admin send)
     live_chat_ids:
-      - "Cg0KC..."
-    poll_interval: 5s
+      - "Cg0KC..."          # required only when use_official_api=true
+    poll_interval: 3s
 
   kick:
     enabled: false

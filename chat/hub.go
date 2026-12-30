@@ -55,6 +55,14 @@ type Hub struct {
 
 	adpMu    sync.RWMutex
 	adapters map[Platform]Adapter
+
+	// shortcut: in-memory recordings map (capped at maxRecordings) resets on restart; move to SQLite/object storage for durable recordings.
+	recMu         sync.RWMutex
+	recordings    map[string]*Recording
+	recOrder      []string
+	activeRecs    map[string]*activeRecorder
+	hasActiveRecs atomic.Bool
+	nextRec       atomic.Uint64
 }
 
 func NewHub(opts Options) *Hub {
@@ -73,6 +81,8 @@ func NewHub(opts Options) *Hub {
 		history:       make([]Message, size),
 		subs:          make(map[uint64]*subscriber),
 		adapters:      make(map[Platform]Adapter),
+		recordings:    make(map[string]*Recording),
+		activeRecs:    make(map[string]*activeRecorder),
 	}
 }
 
@@ -102,10 +112,17 @@ func (h *Hub) Publish(m Message) bool {
 	}
 	h.histMu.Unlock()
 
+	h.captureForRecordings(m)
+
 	if !h.publishFilter.Matches(m) {
 		return true
 	}
 
+	h.fanOut(m)
+	return true
+}
+
+func (h *Hub) fanOut(m Message) {
 	h.subMu.RLock()
 	for _, sub := range h.subs {
 		if !sub.filter.Matches(m) {
@@ -119,7 +136,6 @@ func (h *Hub) Publish(m Message) bool {
 		}
 	}
 	h.subMu.RUnlock()
-	return true
 }
 
 // Subscribe returns a channel receiving realtime messages matching f until ctx is canceled.
@@ -147,11 +163,21 @@ func (h *Hub) Subscribe(ctx context.Context, f Filter, bufSize int) <-chan Messa
 	return sub.ch
 }
 
-// Query returns messages matching f, optionally bounded by a time window and/or latest N limit, in chronological order.
+// Query returns messages matching f, optionally bounded by a trailing time window and/or latest N limit, in chronological order.
 func (h *Hub) Query(limit int, window time.Duration, f Filter) []Message {
-	var cutoff time.Time
+	var from time.Time
 	if window > 0 {
-		cutoff = time.Now().UTC().Add(-window)
+		from = time.Now().UTC().Add(-window)
+	}
+	return h.QueryRange(limit, from, time.Time{}, f)
+}
+
+// QueryRange returns messages matching f within the inclusive [from, to] time range,
+// optionally bounded to the latest limit matches, in chronological order.
+// Zero from or to leaves that bound open.
+func (h *Hub) QueryRange(limit int, from, to time.Time, f Filter) []Message {
+	if !from.IsZero() && !to.IsZero() && from.After(to) {
+		return nil
 	}
 
 	h.histMu.RLock()
@@ -171,7 +197,10 @@ func (h *Hub) Query(limit int, window time.Duration, f Filter) []Message {
 	for i := 0; i < h.count; i++ {
 		idx := (h.head - 1 - i + capLen) % capLen
 		m := h.history[idx]
-		if !cutoff.IsZero() && m.Timestamp.Before(cutoff) {
+		if !from.IsZero() && m.Timestamp.Before(from) {
+			continue
+		}
+		if !to.IsZero() && m.Timestamp.After(to) {
 			continue
 		}
 		if !f.Matches(m) {
@@ -188,6 +217,10 @@ func (h *Hub) Query(limit int, window time.Duration, f Filter) []Message {
 		rev[i], rev[j] = rev[j], rev[i]
 	}
 	return rev
+}
+
+func (h *Hub) Between(from, to time.Time, f Filter) []Message {
+	return h.QueryRange(0, from, to, f)
 }
 
 func (h *Hub) LatestN(n int, f Filter) []Message {

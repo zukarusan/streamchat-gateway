@@ -1,5 +1,12 @@
 # Agent Rules — streamchat-gateway
 
+## Code Exploration (CodeGraph First)
+
+This repository is indexed by CodeGraph (`.codegraph/`). Always use CodeGraph **before** grep, find, or reading full files to locate symbols, trace call paths, or inspect code:
+
+- Prefer the `codegraph_explore` MCP tool or `codegraph explore "<query>"` / `codegraph node "<symbol>"` / `codegraph impact "<symbol>"`.
+- Run `codegraph sync` after significant structural edits so the index stays current.
+
 ## Stack & Toolchain
 
 - **Language:** Go (`module github.com/zukarusan/streamchat-gateway`).
@@ -17,7 +24,7 @@ Keep packages flat and dependencies pointing inward:
 - `transport/{httpapi,grpcapi}`: Thin transport adapters over `*chat.Hub`. No business logic or platform coupling.
 - `config/`: Viper loader for YAML/ConfigMap + env overrides.
 - `cmd/gateway/`: Wiring, server startup, and graceful shutdown only.
-- `deploy/k8s/`: Kubernetes manifests (`configmap.yaml`).
+- `deploy/k8s/`: Kubernetes manifests (`conf.yaml`).
 
 ## Engineering Standards
 

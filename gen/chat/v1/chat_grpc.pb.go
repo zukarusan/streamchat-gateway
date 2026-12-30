@@ -19,9 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ChatGatewayService_GetChats_FullMethodName    = "/chat.v1.ChatGatewayService/GetChats"
-	ChatGatewayService_StreamChats_FullMethodName = "/chat.v1.ChatGatewayService/StreamChats"
-	ChatGatewayService_SendChat_FullMethodName    = "/chat.v1.ChatGatewayService/SendChat"
+	ChatGatewayService_GetChats_FullMethodName       = "/chat.v1.ChatGatewayService/GetChats"
+	ChatGatewayService_StreamChats_FullMethodName    = "/chat.v1.ChatGatewayService/StreamChats"
+	ChatGatewayService_SendChat_FullMethodName       = "/chat.v1.ChatGatewayService/SendChat"
+	ChatGatewayService_StartRecording_FullMethodName = "/chat.v1.ChatGatewayService/StartRecording"
+	ChatGatewayService_GetRecording_FullMethodName   = "/chat.v1.ChatGatewayService/GetRecording"
 )
 
 // ChatGatewayServiceClient is the client API for ChatGatewayService service.
@@ -31,6 +33,8 @@ type ChatGatewayServiceClient interface {
 	GetChats(ctx context.Context, in *GetChatsRequest, opts ...grpc.CallOption) (*GetChatsResponse, error)
 	StreamChats(ctx context.Context, in *StreamChatsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamChatsResponse], error)
 	SendChat(ctx context.Context, in *SendChatRequest, opts ...grpc.CallOption) (*SendChatResponse, error)
+	StartRecording(ctx context.Context, in *StartRecordingRequest, opts ...grpc.CallOption) (*StartRecordingResponse, error)
+	GetRecording(ctx context.Context, in *GetRecordingRequest, opts ...grpc.CallOption) (*GetRecordingResponse, error)
 }
 
 type chatGatewayServiceClient struct {
@@ -80,6 +84,26 @@ func (c *chatGatewayServiceClient) SendChat(ctx context.Context, in *SendChatReq
 	return out, nil
 }
 
+func (c *chatGatewayServiceClient) StartRecording(ctx context.Context, in *StartRecordingRequest, opts ...grpc.CallOption) (*StartRecordingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartRecordingResponse)
+	err := c.cc.Invoke(ctx, ChatGatewayService_StartRecording_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *chatGatewayServiceClient) GetRecording(ctx context.Context, in *GetRecordingRequest, opts ...grpc.CallOption) (*GetRecordingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRecordingResponse)
+	err := c.cc.Invoke(ctx, ChatGatewayService_GetRecording_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ChatGatewayServiceServer is the server API for ChatGatewayService service.
 // All implementations must embed UnimplementedChatGatewayServiceServer
 // for forward compatibility.
@@ -87,6 +111,8 @@ type ChatGatewayServiceServer interface {
 	GetChats(context.Context, *GetChatsRequest) (*GetChatsResponse, error)
 	StreamChats(*StreamChatsRequest, grpc.ServerStreamingServer[StreamChatsResponse]) error
 	SendChat(context.Context, *SendChatRequest) (*SendChatResponse, error)
+	StartRecording(context.Context, *StartRecordingRequest) (*StartRecordingResponse, error)
+	GetRecording(context.Context, *GetRecordingRequest) (*GetRecordingResponse, error)
 	mustEmbedUnimplementedChatGatewayServiceServer()
 }
 
@@ -105,6 +131,12 @@ func (UnimplementedChatGatewayServiceServer) StreamChats(*StreamChatsRequest, gr
 }
 func (UnimplementedChatGatewayServiceServer) SendChat(context.Context, *SendChatRequest) (*SendChatResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendChat not implemented")
+}
+func (UnimplementedChatGatewayServiceServer) StartRecording(context.Context, *StartRecordingRequest) (*StartRecordingResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartRecording not implemented")
+}
+func (UnimplementedChatGatewayServiceServer) GetRecording(context.Context, *GetRecordingRequest) (*GetRecordingResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRecording not implemented")
 }
 func (UnimplementedChatGatewayServiceServer) mustEmbedUnimplementedChatGatewayServiceServer() {}
 func (UnimplementedChatGatewayServiceServer) testEmbeddedByValue()                            {}
@@ -174,6 +206,42 @@ func _ChatGatewayService_SendChat_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ChatGatewayService_StartRecording_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartRecordingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChatGatewayServiceServer).StartRecording(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChatGatewayService_StartRecording_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChatGatewayServiceServer).StartRecording(ctx, req.(*StartRecordingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ChatGatewayService_GetRecording_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRecordingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChatGatewayServiceServer).GetRecording(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChatGatewayService_GetRecording_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChatGatewayServiceServer).GetRecording(ctx, req.(*GetRecordingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ChatGatewayService_ServiceDesc is the grpc.ServiceDesc for ChatGatewayService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -188,6 +256,14 @@ var ChatGatewayService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendChat",
 			Handler:    _ChatGatewayService_SendChat_Handler,
+		},
+		{
+			MethodName: "StartRecording",
+			Handler:    _ChatGatewayService_StartRecording_Handler,
+		},
+		{
+			MethodName: "GetRecording",
+			Handler:    _ChatGatewayService_GetRecording_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

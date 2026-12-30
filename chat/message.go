@@ -27,6 +27,7 @@ const (
 	EventFollow    EventType = "follow"
 	EventRaid      EventType = "raid"
 	EventMod       EventType = "mod"
+	EventRecording EventType = "recording"
 )
 
 // Message is the normalized chat/event payload across all streaming platforms.

@@ -1,0 +1,185 @@
+package chat
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+)
+
+const maxRecordings = 100
+
+// Recording holds chats captured over an explicit [StartAt, EndAt] window.
+type Recording struct {
+	ID       string    `json:"id"`
+	StartAt  time.Time `json:"start_at"`
+	EndAt    time.Time `json:"end_at"`
+	Filter   Filter    `json:"filter"`
+	Done     bool      `json:"done"`
+	Messages []Message `json:"messages"`
+}
+
+type activeRecorder struct {
+	rec  *Recording
+	seen map[string]struct{}
+}
+
+// StartRecording captures messages matching f over [startAt, startAt+duration].
+// If startAt is zero, it defaults to now. When EndAt elapses, the Hub emits an EventRecording pub/sub message.
+func (h *Hub) StartRecording(ctx context.Context, startAt time.Time, duration time.Duration, f Filter) (Recording, error) {
+	if duration <= 0 {
+		return Recording{}, fmt.Errorf("%w: duration must be positive", ErrInvalidInput)
+	}
+	now := time.Now().UTC()
+	if startAt.IsZero() {
+		startAt = now
+	} else {
+		startAt = startAt.UTC()
+	}
+	endAt := startAt.Add(duration)
+	id := fmt.Sprintf("rec-%d", h.nextRec.Add(1))
+
+	backfill := h.Between(startAt, endAt, f)
+	seen := make(map[string]struct{}, len(backfill))
+	for _, m := range backfill {
+		if m.ID != "" {
+			seen[m.ID] = struct{}{}
+		}
+	}
+
+	rec := &Recording{
+		ID:       id,
+		StartAt:  startAt,
+		EndAt:    endAt,
+		Filter:   f,
+		Messages: backfill,
+	}
+
+	alreadyDone := !now.Before(endAt)
+	if alreadyDone {
+		rec.Done = true
+	}
+
+	h.recMu.Lock()
+	h.storeRecordingLocked(rec)
+	if !alreadyDone {
+		h.activeRecs[id] = &activeRecorder{rec: rec, seen: seen}
+		h.hasActiveRecs.Store(true)
+	}
+	snap := cloneRecording(rec)
+	h.recMu.Unlock()
+
+	if alreadyDone {
+		h.emitRecordingDone(snap)
+		return snap, nil
+	}
+
+	go h.finishRecordingAt(ctx, id, endAt)
+	return snap, nil
+}
+
+// GetRecording returns a snapshot of a recording by ID.
+func (h *Hub) GetRecording(id string) (Recording, bool) {
+	h.recMu.RLock()
+	defer h.recMu.RUnlock()
+	rec, ok := h.recordings[id]
+	if !ok {
+		return Recording{}, false
+	}
+	return cloneRecording(rec), true
+}
+
+func (h *Hub) storeRecordingLocked(rec *Recording) {
+	if len(h.recOrder) >= maxRecordings {
+		oldest := h.recOrder[0]
+		h.recOrder = h.recOrder[1:]
+		if _, active := h.activeRecs[oldest]; !active {
+			delete(h.recordings, oldest)
+		}
+	}
+	h.recordings[rec.ID] = rec
+	h.recOrder = append(h.recOrder, rec.ID)
+}
+
+func (h *Hub) captureForRecordings(m Message) {
+	if !h.hasActiveRecs.Load() {
+		return
+	}
+	h.recMu.Lock()
+	for _, ar := range h.activeRecs {
+		if m.Timestamp.Before(ar.rec.StartAt) || m.Timestamp.After(ar.rec.EndAt) {
+			continue
+		}
+		if !ar.rec.Filter.Matches(m) {
+			continue
+		}
+		if m.ID != "" {
+			if _, dup := ar.seen[m.ID]; dup {
+				continue
+			}
+			ar.seen[m.ID] = struct{}{}
+		}
+		ar.rec.Messages = append(ar.rec.Messages, m)
+	}
+	h.recMu.Unlock()
+}
+
+func (h *Hub) finishRecordingAt(ctx context.Context, id string, endAt time.Time) {
+	wait := time.Until(endAt)
+	if wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+	}
+
+	h.recMu.Lock()
+	delete(h.activeRecs, id)
+	h.hasActiveRecs.Store(len(h.activeRecs) > 0)
+	rec, ok := h.recordings[id]
+	if !ok {
+		h.recMu.Unlock()
+		return
+	}
+	rec.Done = true
+	snap := cloneRecording(rec)
+	h.recMu.Unlock()
+
+	h.emitRecordingDone(snap)
+}
+
+func (h *Hub) emitRecordingDone(rec Recording) {
+	msgs := rec.Messages
+	if msgs == nil {
+		msgs = []Message{}
+	}
+	payload, _ := json.Marshal(msgs)
+	ev := Message{
+		ID:        rec.ID,
+		Event:     EventRecording,
+		Timestamp: rec.EndAt,
+		Text:      fmt.Sprintf("recording %s completed (%d messages)", rec.ID, len(msgs)),
+		Meta: map[string]string{
+			"recording_id":  rec.ID,
+			"start_at":      rec.StartAt.Format(time.RFC3339Nano),
+			"end_at":        rec.EndAt.Format(time.RFC3339Nano),
+			"count":         strconv.Itoa(len(msgs)),
+			"messages_json": string(payload),
+		},
+	}
+	h.fanOut(ev)
+}
+
+func cloneRecording(r *Recording) Recording {
+	out := *r
+	if r.Messages != nil {
+		out.Messages = make([]Message, len(r.Messages))
+		copy(out.Messages, r.Messages)
+	} else {
+		out.Messages = []Message{}
+	}
+	return out
+}

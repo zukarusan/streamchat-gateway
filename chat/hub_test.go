@@ -58,6 +58,31 @@ func TestHubQueryAndWindow(t *testing.T) {
 	}
 }
 
+func TestHubTimeRange(t *testing.T) {
+	h := NewHub(Options{HistorySize: 10})
+	base := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+
+	h.Publish(Message{ID: "before", Platform: PlatformTwitch, Username: "a", Text: "x", Timestamp: base.Add(-time.Second)})
+	h.Publish(Message{ID: "start", Platform: PlatformTwitch, Username: "a", Text: "x", Timestamp: base})
+	h.Publish(Message{ID: "mid", Platform: PlatformKick, Username: "b", Text: "x", Timestamp: base.Add(30 * time.Second)})
+	h.Publish(Message{ID: "end", Platform: PlatformYouTube, Username: "c", Text: "x", Timestamp: base.Add(time.Minute)})
+	h.Publish(Message{ID: "after", Platform: PlatformTwitch, Username: "d", Text: "x", Timestamp: base.Add(time.Minute + time.Second)})
+
+	got := h.Between(base, base.Add(time.Minute), Filter{})
+	if len(got) != 3 || got[0].ID != "start" || got[1].ID != "mid" || got[2].ID != "end" {
+		t.Fatalf("Between(00:00, 00:01) = %+v, want [start, mid, end]", got)
+	}
+
+	limited := h.QueryRange(2, base, base.Add(time.Minute), Filter{})
+	if len(limited) != 2 || limited[0].ID != "mid" || limited[1].ID != "end" {
+		t.Fatalf("QueryRange(limit=2) = %+v, want [mid, end]", limited)
+	}
+
+	if invalid := h.Between(base.Add(time.Minute), base, Filter{}); len(invalid) != 0 {
+		t.Fatalf("expected empty on from > to, got %+v", invalid)
+	}
+}
+
 func TestHubIngressAndSelectivePubSub(t *testing.T) {
 	policy, err := NewIngressPolicy([]string{"spammer"}, []string{"scam"}, []string{`(?i)badlink\.xyz`})
 	if err != nil {

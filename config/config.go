@@ -54,11 +54,13 @@ type TwitchConfig struct {
 }
 
 type YouTubeConfig struct {
-	Enabled      bool          `mapstructure:"enabled"`
-	APIKey       string        `mapstructure:"api_key"`
-	OAuthToken   string        `mapstructure:"oauth_token"`
-	LiveChatIDs  []string      `mapstructure:"live_chat_ids"`
-	PollInterval time.Duration `mapstructure:"poll_interval"`
+	Enabled        bool          `mapstructure:"enabled"`
+	UseOfficialAPI bool          `mapstructure:"use_official_api"`
+	VideoIDs       []string      `mapstructure:"video_ids"`
+	APIKey         string        `mapstructure:"api_key"`
+	OAuthToken     string        `mapstructure:"oauth_token"`
+	LiveChatIDs    []string      `mapstructure:"live_chat_ids"`
+	PollInterval   time.Duration `mapstructure:"poll_interval"`
 }
 
 type KickConfig struct {
@@ -73,7 +75,8 @@ func Load(path string) (Config, error) {
 	v.SetDefault("server.http_addr", ":8080")
 	v.SetDefault("server.grpc_addr", ":9090")
 	v.SetDefault("hub.history_size", 2000)
-	v.SetDefault("platforms.youtube.poll_interval", 5*time.Second)
+	v.SetDefault("platforms.youtube.use_official_api", false)
+	v.SetDefault("platforms.youtube.poll_interval", 3*time.Second)
 
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
@@ -84,7 +87,8 @@ func Load(path string) (Config, error) {
 		"server.grpc_addr":                 "GRPC_ADDR",
 		"server.admin_token":               "ADMIN_TOKEN",
 		"platforms.twitch.oauth_token":     "TWITCH_OAUTH_TOKEN",
-		"platforms.youtube.api_key":        "YOUTUBE_API_KEY",
+		"platforms.youtube.use_official_api": "YOUTUBE_USE_OFFICIAL_API",
+		"platforms.youtube.api_key":          "YOUTUBE_API_KEY",
 		"platforms.youtube.oauth_token":    "YOUTUBE_OAUTH_TOKEN",
 		"platforms.kick.user_access_token": "KICK_USER_ACCESS_TOKEN",
 	}

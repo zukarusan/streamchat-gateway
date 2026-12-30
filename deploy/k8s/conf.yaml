@@ -31,8 +31,10 @@ data:
         username: "bot_username"
       youtube:
         enabled: false
-        live_chat_ids: []
-        poll_interval: 5s
+        use_official_api: false # false = free InnerTube strategy (default); true = Data API v3
+        video_ids: []           # live stream video IDs for InnerTube strategy
+        live_chat_ids: []       # liveChatIds for official Data API v3 strategy
+        poll_interval: 3s
       kick:
         enabled: false
         chatroom_ids: []
