@@ -35,3 +35,4 @@
 
 - **Live integration tests:** Automated tests cover hub logic, filters, Kick payload parsing, Viper config loading, HTTP+SSE, and gRPC using in-memory/stub adapters. Live platform connections require valid credentials and active streams.
 - **Race detector on Windows:** `make test-race` (`go test -race ./...`) requires CGO and a C compiler (`gcc`) on Windows; use `make test` when CGO is unavailable and run `make test-race` in Linux/CI.
+- **OSS licensing & CI:** Licensed under Apache-2.0 (`LICENSE`), with vulnerability reporting in `SECURITY.md` and Linux CI (`.github/workflows/ci.yml`) running `buf lint`, `golangci-lint`, `go test -race ./...`, `go build`, and `gitleaks`.
