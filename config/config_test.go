@@ -30,6 +30,7 @@ platforms:
 		t.Fatalf("write temp config: %v", err)
 	}
 	t.Setenv("ADMIN_TOKEN", "env-secret")
+	t.Setenv("MEDIA_PROXY_SECRET", "media-hmac-secret")
 	t.Setenv("TWITCH_OAUTH_TOKEN", "oauth:abc")
 	t.Setenv("YOUTUBE_USE_OFFICIAL_API", "true")
 
@@ -48,5 +49,11 @@ platforms:
 	}
 	if len(cfg.PubSub.PublishFilter.Events) != 2 || cfg.PubSub.PublishFilter.Events[0] != chat.EventSuperchat {
 		t.Fatalf("publish filter = %+v", cfg.PubSub.PublishFilter)
+	}
+	if cfg.Emotes.Enabled || cfg.Emotes.TTL != time.Hour {
+		t.Fatalf("emotes defaults = %+v", cfg.Emotes)
+	}
+	if cfg.Media.Enabled || cfg.Media.MaxBytes != 5<<20 || cfg.Media.Secret != "media-hmac-secret" {
+		t.Fatalf("media config = %+v", cfg.Media)
 	}
 }
