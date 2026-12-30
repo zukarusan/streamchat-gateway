@@ -87,9 +87,10 @@ type RuntimeKickConfig struct {
 }
 
 type RuntimeRestartRequiredConfig struct {
-	HTTPAddr    string `json:"http_addr"`
-	GRPCAddr    string `json:"grpc_addr"`
-	HistorySize int    `json:"history_size"`
+	HTTPAddr      string `json:"http_addr"`
+	GRPCAddr      string `json:"grpc_addr"`
+	HistorySize   int    `json:"history_size"`
+	StorageDriver string `json:"storage_driver"`
 }
 
 // YouTubeRuntimeConfig carries non-secret YouTube settings with parsed PollInterval.
@@ -172,6 +173,7 @@ type RuntimeConfigManager struct {
 	cfg                RuntimeConfig
 	hooks              RuntimeConfigHooks
 	configPath         string
+	storage            StorageConfig
 	twitchChannels     []string
 	youtubeVideoIDs    []string
 	youtubeLiveChatIDs []string
@@ -204,6 +206,15 @@ func NewRuntimeConfigManager(cfg Config, hooks RuntimeConfigHooks) *RuntimeConfi
 		if s := strings.TrimSpace(string(p)); s != "" {
 			platforms = append(platforms, s)
 		}
+	}
+
+	storageCfg := cfg.Storage
+	storageCfg.Driver = strings.ToLower(strings.TrimSpace(storageCfg.Driver))
+	if storageCfg.Driver == "" {
+		storageCfg.Driver = "memory"
+	}
+	if strings.TrimSpace(storageCfg.SQLite.Path) == "" {
+		storageCfg.SQLite.Path = "./data/streamchat.db"
 	}
 
 	rt := RuntimeConfig{
@@ -243,15 +254,17 @@ func NewRuntimeConfigManager(cfg Config, hooks RuntimeConfigHooks) *RuntimeConfi
 			},
 		},
 		RestartRequired: RuntimeRestartRequiredConfig{
-			HTTPAddr:    cfg.Server.HTTPAddr,
-			GRPCAddr:    cfg.Server.GRPCAddr,
-			HistorySize: cfg.Hub.HistorySize,
+			HTTPAddr:      cfg.Server.HTTPAddr,
+			GRPCAddr:      cfg.Server.GRPCAddr,
+			HistorySize:   cfg.Hub.HistorySize,
+			StorageDriver: storageCfg.Driver,
 		},
 	}
 
 	return &RuntimeConfigManager{
 		cfg:                rt,
 		hooks:              hooks,
+		storage:            storageCfg,
 		twitchChannels:     normalizeStrings(cfg.Platforms.Twitch.Channels),
 		youtubeVideoIDs:    normalizeStrings(cfg.Platforms.YouTube.VideoIDs),
 		youtubeLiveChatIDs: normalizeStrings(cfg.Platforms.YouTube.LiveChatIDs),

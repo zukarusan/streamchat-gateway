@@ -778,3 +778,71 @@ func TestHTTPRuntimeConfigSaveAPI(t *testing.T) {
 		t.Fatalf("loaded static platform targets mismatch: %+v", loaded.Platforms)
 	}
 }
+
+func TestHTTPGetChatsCursorPagination(t *testing.T) {
+	hub := chat.NewHub(chat.Options{HistorySize: 10})
+	base := time.Date(2026, 12, 30, 2, 0, 0, 0, time.UTC)
+	for i, id := range []string{"c1", "c2", "c3", "c4", "c5"} {
+		hub.Publish(chat.Message{
+			ID:        id,
+			Platform:  chat.PlatformTwitch,
+			Channel:   "ch1",
+			Username:  "alice",
+			Text:      id,
+			Event:     chat.EventChat,
+			Timestamp: base.Add(time.Duration(i) * time.Second),
+		})
+	}
+
+	ts := httptest.NewServer(New(hub, "").Handler())
+	defer ts.Close()
+
+	getIDs := func(query string) []string {
+		t.Helper()
+		resp, err := http.Get(ts.URL + "/v1/chats" + query)
+		if err != nil {
+			t.Fatalf("GET /v1/chats%s: %v", query, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /v1/chats%s status = %d", query, resp.StatusCode)
+		}
+		var out struct {
+			Messages []chat.Message `json:"messages"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		ids := make([]string, len(out.Messages))
+		for i, m := range out.Messages {
+			ids[i] = m.ID
+		}
+		return ids
+	}
+
+	p1 := getIDs("?limit=2")
+	if len(p1) != 2 || p1[0] != "c4" || p1[1] != "c5" {
+		t.Fatalf("page 1 = %v, want [c4 c5]", p1)
+	}
+	p2 := getIDs("?before_id=" + p1[0] + "&limit=2")
+	if len(p2) != 2 || p2[0] != "c2" || p2[1] != "c3" {
+		t.Fatalf("page 2 = %v, want [c2 c3]", p2)
+	}
+	p3 := getIDs("?before_id=" + p2[0] + "&limit=2")
+	if len(p3) != 1 || p3[0] != "c1" {
+		t.Fatalf("page 3 = %v, want [c1]", p3)
+	}
+	p4 := getIDs("?before_id=" + p3[0] + "&limit=2")
+	if len(p4) != 0 {
+		t.Fatalf("page 4 = %v, want []", p4)
+	}
+
+	// Reject combining before_id with window or from/to.
+	for _, bad := range []string{"?before_id=c3&window=5m", "?before_id=c3&from=2026-12-30T00:00:00Z"} {
+		resp, err := http.Get(ts.URL + "/v1/chats" + bad)
+		if err != nil || resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got %v %v", bad, resp, err)
+		}
+		_ = resp.Body.Close()
+	}
+}

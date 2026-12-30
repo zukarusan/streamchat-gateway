@@ -11,6 +11,12 @@ data:
       grpc_addr: ":19090"
     hub:
       history_size: 2000
+    storage:
+      driver: "memory" # set to "sqlite" and mount a PVC (e.g. /data/streamchat.db) for persistence across pod restarts
+      sqlite:
+        path: "./data/streamchat.db"
+        wal_mode: true
+        retention_days: 7
     filter:
       blocked_users:
         - "nightbot"

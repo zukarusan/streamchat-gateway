@@ -216,6 +216,9 @@ func (h *Hub) IngestLocal(msgs []Message) IngestResult {
 	h.histMu.Unlock()
 
 	for _, m := range toCapture {
+		if h.store != nil {
+			h.store.AppendMessage(m)
+		}
 		h.captureForRecordings(m, receivedAt)
 	}
 	for _, ev := range toFanOut {

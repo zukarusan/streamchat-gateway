@@ -56,4 +56,49 @@ platforms:
 	if cfg.Media.Enabled || cfg.Media.MaxBytes != 5<<20 || cfg.Media.Secret != "media-hmac-secret" {
 		t.Fatalf("media config = %+v", cfg.Media)
 	}
+	if cfg.Storage.Driver != "memory" || cfg.Storage.SQLite.Path != "./data/streamchat.db" || !cfg.Storage.SQLite.WALMode || cfg.Storage.SQLite.RetentionDays != 7 {
+		t.Fatalf("storage defaults = %+v", cfg.Storage)
+	}
+}
+
+func TestLoadStorageConfigAndValidation(t *testing.T) {
+	dir := t.TempDir()
+
+	// Valid sqlite config with env overrides.
+	sqliteYAML := filepath.Join(dir, "sqlite.yaml")
+	if err := os.WriteFile(sqliteYAML, []byte("storage:\n  driver: sqlite\n"), 0o600); err != nil {
+		t.Fatalf("write sqlite.yaml: %v", err)
+	}
+	t.Setenv("STORAGE_DRIVER", "sqlite")
+	t.Setenv("STORAGE_SQLITE_PATH", filepath.Join(dir, "custom.db"))
+	t.Setenv("STORAGE_SQLITE_WAL_MODE", "false")
+	t.Setenv("STORAGE_SQLITE_RETENTION_DAYS", "14")
+
+	cfg, err := Load(sqliteYAML)
+	if err != nil {
+		t.Fatalf("Load(sqlite): %v", err)
+	}
+	if cfg.Storage.Driver != "sqlite" || cfg.Storage.SQLite.WALMode || cfg.Storage.SQLite.RetentionDays != 14 {
+		t.Fatalf("unexpected storage config: %+v", cfg.Storage)
+	}
+
+	// Invalid driver rejected.
+	t.Setenv("STORAGE_DRIVER", "postgres")
+	if _, err := Load(""); err == nil {
+		t.Fatal("expected error for invalid storage.driver")
+	}
+
+	// Empty sqlite path rejected when driver == sqlite.
+	t.Setenv("STORAGE_DRIVER", "sqlite")
+	t.Setenv("STORAGE_SQLITE_PATH", "   ")
+	if _, err := Load(""); err == nil {
+		t.Fatal("expected error for empty storage.sqlite.path")
+	}
+
+	// Negative retention_days rejected.
+	t.Setenv("STORAGE_DRIVER", "memory")
+	t.Setenv("STORAGE_SQLITE_RETENTION_DAYS", "-1")
+	if _, err := Load(""); err == nil {
+		t.Fatal("expected error for negative storage.sqlite.retention_days")
+	}
 }

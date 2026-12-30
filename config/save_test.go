@@ -15,6 +15,14 @@ import (
 
 func TestRuntimeConfigSaveRoundtripAndNoSecrets(t *testing.T) {
 	cfg := testStartupConfig()
+	cfg.Storage = StorageConfig{
+		Driver: "sqlite",
+		SQLite: SQLiteConfig{
+			Path:          "./data/test.db",
+			WALMode:       true,
+			RetentionDays: 30,
+		},
+	}
 	cfg.Filter.BlockedRegex = []string{`(?i)https?://scam\.example`, `^bad`}
 	cfg.Platforms.Twitch.Channels = []string{"ch_alpha", "ch_beta"}
 	cfg.Platforms.YouTube.VideoIDs = []string{"dQw4w9WgXcQ"}
@@ -93,6 +101,9 @@ func TestRuntimeConfigSaveRoundtripAndNoSecrets(t *testing.T) {
 	}
 	if loaded.Hub.HistorySize != 2000 {
 		t.Fatalf("hub mismatch: %+v", loaded.Hub)
+	}
+	if loaded.Storage.Driver != "sqlite" || loaded.Storage.SQLite.Path != "./data/test.db" || !loaded.Storage.SQLite.WALMode || loaded.Storage.SQLite.RetentionDays != 30 {
+		t.Fatalf("storage mismatch: %+v", loaded.Storage)
 	}
 	if !slices.Equal(loaded.Filter.BlockedUsers, []string{"nightbot", "moobot"}) ||
 		!slices.Equal(loaded.Filter.BlockedWords, []string{"spam"}) ||

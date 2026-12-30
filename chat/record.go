@@ -82,12 +82,25 @@ func (h *Hub) StartRecording(ctx context.Context, startAt time.Time, duration ti
 // GetRecording returns a snapshot of a recording by ID.
 func (h *Hub) GetRecording(id string) (Recording, bool) {
 	h.recMu.RLock()
-	defer h.recMu.RUnlock()
 	rec, ok := h.recordings[id]
-	if !ok {
-		return Recording{}, false
+	if ok {
+		snap := cloneRecording(rec)
+		h.recMu.RUnlock()
+		return snap, true
 	}
-	return cloneRecording(rec), true
+	h.recMu.RUnlock()
+
+	if h.store != nil {
+		stored, found, err := h.store.GetRecording(id)
+		if err != nil {
+			h.logger.Warn("store GetRecording failed", "id", id, "err", err)
+			return Recording{}, false
+		}
+		if found {
+			return stored, true
+		}
+	}
+	return Recording{}, false
 }
 
 func (h *Hub) storeRecordingLocked(rec *Recording) {
@@ -152,6 +165,9 @@ func (h *Hub) finishRecordingAt(ctx context.Context, id string, endAt time.Time)
 }
 
 func (h *Hub) emitRecordingDone(rec Recording) {
+	if h.store != nil {
+		h.store.SaveRecording(rec)
+	}
 	msgs := rec.Messages
 	if msgs == nil {
 		msgs = []Message{}

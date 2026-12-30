@@ -21,6 +21,7 @@ func (m *RuntimeConfigManager) Save() (string, error) {
 	m.mu.RLock()
 	rawPath := m.configPath
 	snap := cloneRuntimeConfig(m.cfg)
+	storageCfg := m.storage
 	twChannels := slices.Clone(m.twitchChannels)
 	ytVideos := slices.Clone(m.youtubeVideoIDs)
 	ytChats := slices.Clone(m.youtubeLiveChatIDs)
@@ -67,7 +68,7 @@ func (m *RuntimeConfigManager) Save() (string, error) {
 		return "", fmt.Errorf("stat config %s: %w", target, err)
 	}
 
-	data := marshalNonSecretYAML(snap, twChannels, ytVideos, ytChats, kickRooms)
+	data := marshalNonSecretYAML(snap, storageCfg, twChannels, ytVideos, ytChats, kickRooms)
 	if err := writeAtomicFile(target, data, fileMode); err != nil {
 		return "", err
 	}
@@ -131,7 +132,7 @@ func isReadOnlyErr(err error) bool {
 	return errors.Is(err, os.ErrPermission) || isReadOnlyOS(err)
 }
 
-func marshalNonSecretYAML(snap RuntimeConfig, twChannels, ytVideos, ytChats, kickRooms []string) []byte {
+func marshalNonSecretYAML(snap RuntimeConfig, storageCfg StorageConfig, twChannels, ytVideos, ytChats, kickRooms []string) []byte {
 	var b strings.Builder
 
 	b.WriteString("server:\n")
@@ -140,6 +141,13 @@ func marshalNonSecretYAML(snap RuntimeConfig, twChannels, ytVideos, ytChats, kic
 
 	b.WriteString("\nhub:\n")
 	writeYAMLKV(&b, 2, "history_size", strconv.Itoa(snap.RestartRequired.HistorySize))
+
+	b.WriteString("\nstorage:\n")
+	writeYAMLKV(&b, 2, "driver", quoteYAMLString(storageCfg.Driver))
+	b.WriteString("  sqlite:\n")
+	writeYAMLKV(&b, 4, "path", quoteYAMLString(storageCfg.SQLite.Path))
+	writeYAMLKV(&b, 4, "wal_mode", strconv.FormatBool(storageCfg.SQLite.WALMode))
+	writeYAMLKV(&b, 4, "retention_days", strconv.Itoa(storageCfg.SQLite.RetentionDays))
 
 	b.WriteString("\nfilter:\n")
 	writeYAMLStringList(&b, 2, "blocked_users", snap.Filter.BlockedUsers)
