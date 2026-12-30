@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -74,32 +75,77 @@ func run(cfgPath string, logger *slog.Logger) error {
 		}
 	}()
 
+	emoteStore := emote.NewStore(emote.WithTTL(cfg.Emotes.TTL))
+
+	signer, err := media.NewSigner([]byte(cfg.Media.Secret))
+	if err != nil {
+		return fmt.Errorf("init media signer: %w", err)
+	}
+	var mediaHandler atomic.Pointer[http.Handler]
+	setMediaHandler := func(enabled bool, maxBytes int64) {
+		var h http.Handler
+		if enabled {
+			h = media.Handler(signer, media.WithMaxBytes(maxBytes))
+		} else {
+			h = http.NotFoundHandler()
+		}
+		mediaHandler.Store(&h)
+	}
+	setMediaHandler(cfg.Media.Enabled, cfg.Media.MaxBytes)
+
+	var cm *chat.ConnectionManager
+	rtCfg := config.NewRuntimeConfigManager(cfg, config.RuntimeConfigHooks{
+		OnFilter: hub.SetIngressPolicy,
+		OnPublishFilter: func(pf chat.Filter) {
+			hub.SetPublishFilter(pf)
+		},
+		OnEmotes: func(ec config.EmotesConfig) {
+			if ec.TTL > 0 {
+				emoteStore.SetTTL(ec.TTL)
+			}
+			if ec.Enabled {
+				go refreshEmotes(ctx, emoteStore, logger)
+			}
+		},
+		OnMedia: func(mc config.RuntimeMediaConfig) {
+			setMediaHandler(mc.Enabled, mc.MaxBytes)
+		},
+		OnPlatforms: func(pc config.RuntimePlatformsConfig) {
+			if cm != nil {
+				cm.SetYouTubeLiveChatIDs(pc.YouTube.UseOfficialAPI)
+			}
+		},
+	})
+
 	factory := func(connCtx context.Context, platform chat.Platform, target string) (chat.Adapter, error) {
 		switch platform {
 		case chat.PlatformTwitch:
+			tw := rtCfg.TwitchRuntime()
 			return twitch.New(twitch.Config{
 				Channels:   []string{target},
-				Username:   cfg.Platforms.Twitch.Username,
+				Username:   tw.Username,
 				OAuthToken: cfg.Platforms.Twitch.OAuthToken,
 			}), nil
 		case chat.PlatformYouTube:
+			yt := rtCfg.YouTubeRuntime()
 			ytCfg := youtube.Config{
-				UseOfficialAPI: cfg.Platforms.YouTube.UseOfficialAPI,
+				UseOfficialAPI: yt.UseOfficialAPI,
 				APIKey:         cfg.Platforms.YouTube.APIKey,
 				OAuthToken:     cfg.Platforms.YouTube.OAuthToken,
-				PollInterval:   cfg.Platforms.YouTube.PollInterval,
+				PollInterval:   yt.PollInterval,
 				Logger:         logger,
 			}
-			if cfg.Platforms.YouTube.UseOfficialAPI {
+			if yt.UseOfficialAPI {
 				ytCfg.LiveChatIDs = []string{target}
 			} else {
 				ytCfg.VideoIDs = []string{target}
 			}
 			return youtube.New(connCtx, ytCfg)
 		case chat.PlatformKick:
+			kc := rtCfg.KickRuntime()
 			return kick.New(kick.Config{
 				ChatroomIDs:     []string{target},
-				PusherURL:       cfg.Platforms.Kick.PusherURL,
+				PusherURL:       kc.PusherURL,
 				UserAccessToken: cfg.Platforms.Kick.UserAccessToken,
 				Logger:          logger,
 			})
@@ -107,7 +153,7 @@ func run(cfgPath string, logger *slog.Logger) error {
 			return nil, fmt.Errorf("%w: %s", chat.ErrUnknownPlatform, platform)
 		}
 	}
-	cm := chat.NewConnectionManager(ctx, hub, factory, chat.WithYouTubeLiveChatIDs(cfg.Platforms.YouTube.UseOfficialAPI))
+	cm = chat.NewConnectionManager(ctx, hub, factory, chat.WithYouTubeLiveChatIDs(rtCfg.YouTubeRuntime().UseOfficialAPI))
 
 	if cfg.Platforms.Twitch.Enabled {
 		register(twitch.New(twitch.Config{
@@ -162,25 +208,17 @@ func run(cfgPath string, logger *slog.Logger) error {
 	go hub.Start(ctx)
 
 	if cfg.Emotes.Enabled {
-		store := emote.NewStore(emote.WithTTL(cfg.Emotes.TTL))
-		go func() {
-			if err := store.RefreshGlobal(ctx); err != nil {
-				logger.Warn("emote catalog refresh partial failure", "err", err)
-			}
-		}()
+		go refreshEmotes(ctx, emoteStore, logger)
 	}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/ws", wsapi.New(hub))
-	if cfg.Media.Enabled {
-		signer, err := media.NewSigner([]byte(cfg.Media.Secret))
-		if err != nil {
-			return fmt.Errorf("init media signer: %w", err)
-		}
-		mux.Handle("GET /media", media.Handler(signer, media.WithMaxBytes(cfg.Media.MaxBytes)))
-	}
+	mux.HandleFunc("GET /media", func(w http.ResponseWriter, r *http.Request) {
+		(*mediaHandler.Load()).ServeHTTP(w, r)
+	})
 	httpHandler := httpapi.New(hub, cfg.Server.AdminToken)
 	httpHandler.SetConnectionManager(cm)
+	httpHandler.SetRuntimeConfig(rtCfg)
 	mux.Handle("/", httpHandler.Handler())
 
 	httpSrv := &http.Server{
@@ -222,6 +260,12 @@ func run(cfgPath string, logger *slog.Logger) error {
 	grpcSrv.GracefulStop()
 	cm.Wait()
 	return nil
+}
+
+func refreshEmotes(ctx context.Context, store *emote.Store, logger *slog.Logger) {
+	if err := store.RefreshGlobal(ctx); err != nil {
+		logger.Warn("emote catalog refresh partial failure", "err", err)
+	}
 }
 
 func initialServiceStatus(p chat.Platform, state chat.ConnectionState) chat.ServiceStatus {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,6 +39,7 @@ type subscriber struct {
 
 // Hub aggregates platform adapters, stores recent history, and fans out filtered pub/sub streams.
 type Hub struct {
+	cfgMu         sync.RWMutex
 	policy        *IngressPolicy
 	publishFilter Filter
 	logger        *slog.Logger
@@ -99,6 +101,36 @@ func (h *Hub) Register(a Adapter) {
 	}
 }
 
+// SetIngressPolicy replaces the hub's ingress filter policy atomically for subsequent messages.
+func (h *Hub) SetIngressPolicy(p *IngressPolicy) {
+	h.cfgMu.Lock()
+	h.policy = p
+	h.cfgMu.Unlock()
+}
+
+// SetPublishFilter replaces the hub's pub/sub broadcast filter atomically for subsequent messages.
+func (h *Hub) SetPublishFilter(f Filter) {
+	h.cfgMu.Lock()
+	h.publishFilter = cloneFilter(f)
+	h.cfgMu.Unlock()
+}
+
+// PublishFilter returns a copy of the hub's current pub/sub broadcast filter.
+func (h *Hub) PublishFilter() Filter {
+	h.cfgMu.RLock()
+	f := cloneFilter(h.publishFilter)
+	h.cfgMu.RUnlock()
+	return f
+}
+
+func cloneFilter(f Filter) Filter {
+	f.Platforms = slices.Clone(f.Platforms)
+	f.Channels = slices.Clone(f.Channels)
+	f.Events = slices.Clone(f.Events)
+	f.Users = slices.Clone(f.Users)
+	return f
+}
+
 // Publish ingests a single message, applies ecosystem filtering, stores it, and broadcasts to matching subscribers.
 func (h *Hub) Publish(m Message) bool {
 	if m.Event == "" {
@@ -107,7 +139,12 @@ func (h *Hub) Publish(m Message) bool {
 	if m.Timestamp.IsZero() {
 		m.Timestamp = time.Now().UTC()
 	}
-	if !h.policy.Allow(m) {
+	h.cfgMu.RLock()
+	policy := h.policy
+	publishFilter := h.publishFilter
+	h.cfgMu.RUnlock()
+
+	if !policy.Allow(m) {
 		return false
 	}
 
@@ -121,7 +158,7 @@ func (h *Hub) Publish(m Message) bool {
 
 	h.captureForRecordings(m)
 
-	if !h.publishFilter.Matches(m) {
+	if !publishFilter.Matches(m) {
 		return true
 	}
 

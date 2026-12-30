@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -164,4 +165,72 @@ func TestHubStartAndAdminSend(t *testing.T) {
 
 	cancel()
 	<-done
+}
+
+func TestHubRuntimeFilterAndPublishFilterSwap(t *testing.T) {
+	initialPolicy, err := NewIngressPolicy([]string{"spammer"}, nil, nil)
+	if err != nil {
+		t.Fatalf("NewIngressPolicy: %v", err)
+	}
+	h := NewHub(Options{
+		HistorySize:   20,
+		IngressPolicy: initialPolicy,
+		PublishFilter: Filter{Events: []EventType{EventSuperchat}},
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sub := h.Subscribe(ctx, Filter{}, 16)
+
+	nextPolicy, err := NewIngressPolicy([]string{"troll"}, []string{"banword"}, nil)
+	if err != nil {
+		t.Fatalf("NewIngressPolicy next: %v", err)
+	}
+	h.SetIngressPolicy(nextPolicy)
+	h.SetPublishFilter(Filter{Events: []EventType{EventChat}})
+
+	if got := h.PublishFilter(); len(got.Events) != 1 || got.Events[0] != EventChat {
+		t.Fatalf("PublishFilter() = %+v, want [chat]", got)
+	}
+
+	if h.Publish(Message{ID: "r1", Platform: PlatformTwitch, Username: "troll", Text: "hi", Event: EventChat}) {
+		t.Fatal("expected troll to be blocked by updated policy")
+	}
+	if h.Publish(Message{ID: "r2", Platform: PlatformTwitch, Username: "ok", Text: "say banword", Event: EventChat}) {
+		t.Fatal("expected banword to be blocked by updated policy")
+	}
+	if !h.Publish(Message{ID: "a1", Platform: PlatformTwitch, Username: "spammer", Text: "super", Event: EventSuperchat}) {
+		t.Fatal("expected previously blocked user to be allowed after policy swap")
+	}
+	if !h.Publish(Message{ID: "a2", Platform: PlatformTwitch, Username: "alice", Text: "hello", Event: EventChat}) {
+		t.Fatal("expected chat message to be accepted")
+	}
+
+	select {
+	case m := <-sub:
+		if m.ID != "a2" {
+			t.Fatalf("got pub/sub message %q, want a2", m.ID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for chat message after publish filter swap")
+	}
+
+	// Concurrent swap + publish race check.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			h.Publish(Message{ID: "c", Platform: PlatformTwitch, Username: "alice", Text: "ok", Event: EventChat})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			h.SetIngressPolicy(nextPolicy)
+			h.SetPublishFilter(Filter{Events: []EventType{EventChat}})
+			_ = h.PublishFilter()
+		}
+	}()
+	wg.Wait()
 }

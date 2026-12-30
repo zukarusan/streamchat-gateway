@@ -15,13 +15,18 @@ import (
 	"time"
 
 	"github.com/zukarusan/streamchat-gateway/chat"
+	"github.com/zukarusan/streamchat-gateway/config"
 )
 
-const maxEventsBodyBytes = 1 << 20 // 1 MiB
+const (
+	maxEventsBodyBytes  = 1 << 20  // 1 MiB
+	maxConfigPatchBytes = 64 << 10 // 64 KiB
+)
 
 type Server struct {
 	hub        *chat.Hub
 	conns      *chat.ConnectionManager
+	runtimeCfg *config.RuntimeConfigManager
 	adminToken string
 	mux        *http.ServeMux
 }
@@ -34,6 +39,8 @@ func New(hub *chat.Hub, adminToken string) *Server {
 	}
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /v1/state", s.handleGetState)
+	s.mux.HandleFunc("GET /v1/config", s.handleGetConfig)
+	s.mux.HandleFunc("PATCH /v1/config", s.handlePatchConfig)
 	s.mux.HandleFunc("GET /v1/connections", s.handleListConnections)
 	s.mux.HandleFunc("POST /v1/connections", s.handleAddConnection)
 	s.mux.HandleFunc("DELETE /v1/connections/{id}", s.handleRemoveConnection)
@@ -50,6 +57,10 @@ func (s *Server) SetConnectionManager(cm *chat.ConnectionManager) {
 	s.conns = cm
 }
 
+func (s *Server) SetRuntimeConfig(rc *config.RuntimeConfigManager) {
+	s.runtimeCfg = rc
+}
+
 func (s *Server) Handler() http.Handler {
 	return s.mux
 }
@@ -63,6 +74,48 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleGetState(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.hub.State())
+}
+
+func (s *Server) handleGetConfig(w http.ResponseWriter, _ *http.Request) {
+	if s.runtimeCfg == nil {
+		writeError(w, http.StatusNotImplemented, "runtime config not configured")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.runtimeCfg.Snapshot())
+}
+
+func (s *Server) handlePatchConfig(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if s.runtimeCfg == nil {
+		writeError(w, http.StatusNotImplemented, "runtime config not configured")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxConfigPatchBytes)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	snap, err := s.runtimeCfg.Apply(raw)
+	if err != nil {
+		if errors.Is(err, chat.ErrInvalidInput) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
 }
 
 func (s *Server) handleListConnections(w http.ResponseWriter, _ *http.Request) {

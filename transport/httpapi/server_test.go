@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zukarusan/streamchat-gateway/chat"
+	"github.com/zukarusan/streamchat-gateway/config"
 )
 
 type fakeSender struct {
@@ -446,5 +448,178 @@ func TestHTTPVideoIDAliasFilter(t *testing.T) {
 	// Both vidA (from query video_id) and vidB (from JSON channels) match body contains "bword"; vidC is excluded.
 	if !started.Done || len(started.Messages) != 2 || started.Messages[0].ID != "a" || started.Messages[1].ID != "b" {
 		t.Fatalf("expected merged recording to capture messages a and b, got %+v", started)
+	}
+}
+
+func TestHTTPRuntimeConfigAPI(t *testing.T) {
+	hub := chat.NewHub(chat.Options{HistorySize: 20})
+
+	// Nil runtime config returns 501 (after auth check on PATCH).
+	nilSrv := httptest.NewServer(New(hub, "secret").Handler())
+	defer nilSrv.Close()
+
+	if res, err := http.Get(nilSrv.URL + "/v1/config"); err != nil || res.StatusCode != http.StatusNotImplemented {
+		t.Fatalf("GET /v1/config (nil) = %v, %v", res, err)
+	} else {
+		_ = res.Body.Close()
+	}
+
+	reqUnauth, _ := http.NewRequest(http.MethodPatch, nilSrv.URL+"/v1/config", bytes.NewBufferString(`{}`))
+	if res, err := http.DefaultClient.Do(reqUnauth); err != nil || res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("PATCH /v1/config (nil, no auth) = %v, %v", res, err)
+	} else {
+		_ = res.Body.Close()
+	}
+
+	reqAuthNil, _ := http.NewRequest(http.MethodPatch, nilSrv.URL+"/v1/config", bytes.NewBufferString(`{}`))
+	reqAuthNil.Header.Set("Authorization", "Bearer secret")
+	if res, err := http.DefaultClient.Do(reqAuthNil); err != nil || res.StatusCode != http.StatusNotImplemented {
+		t.Fatalf("PATCH /v1/config (nil, auth) = %v, %v", res, err)
+	} else {
+		_ = res.Body.Close()
+	}
+
+	cfg := config.Config{
+		Server: config.ServerConfig{
+			HTTPAddr:   ":18080",
+			GRPCAddr:   ":19090",
+			AdminToken: "secret-admin-token",
+		},
+		Hub: config.HubConfig{HistorySize: 20},
+		PubSub: config.PubSubConfig{
+			PublishFilter: chat.Filter{Events: []chat.EventType{chat.EventSuperchat}},
+		},
+		Emotes: config.EmotesConfig{Enabled: false, TTL: time.Hour},
+		Media:  config.MediaConfig{Enabled: false, MaxBytes: 5 << 20, Secret: "secret-media-hmac"},
+		Platforms: config.PlatformConfig{
+			Twitch:  config.TwitchConfig{Enabled: true, Username: "bot", OAuthToken: "oauth:secret-twitch"},
+			YouTube: config.YouTubeConfig{PollInterval: 3 * time.Second, APIKey: "secret-yt-key", OAuthToken: "secret-yt-oauth"},
+			Kick:    config.KickConfig{UserAccessToken: "secret-kick-token"},
+		},
+	}
+	rtCfg := config.NewRuntimeConfigManager(cfg, config.RuntimeConfigHooks{
+		OnFilter:        hub.SetIngressPolicy,
+		OnPublishFilter: hub.SetPublishFilter,
+	})
+
+	srv := New(hub, "secret-admin-token")
+	srv.SetRuntimeConfig(rtCfg)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// GET /v1/config returns 200 and contains zero secrets.
+	getRes, err := http.Get(ts.URL + "/v1/config")
+	if err != nil || getRes.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/config = %v, %v", getRes, err)
+	}
+	getBytes, _ := io.ReadAll(getRes.Body)
+	_ = getRes.Body.Close()
+	getBody := string(getBytes)
+	for _, secret := range []string{"secret-admin-token", "secret-media-hmac", "oauth:secret-twitch", "secret-yt-key", "secret-yt-oauth", "secret-kick-token"} {
+		if strings.Contains(getBody, secret) {
+			t.Fatalf("GET /v1/config leaked secret %q: %s", secret, getBody)
+		}
+	}
+
+	patchCfg := func(token, body string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPatch, ts.URL+"/v1/config", bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("PATCH /v1/config: %v", err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, b
+	}
+
+	// Missing / wrong token -> 401.
+	if code, _ := patchCfg("", `{"media":{"enabled":true}}`); code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", code)
+	}
+	if code, _ := patchCfg("wrong", `{"media":{"enabled":true}}`); code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with wrong token, got %d", code)
+	}
+
+	// Invalid regex / secret field / restart_required / unknown field -> 400.
+	for _, bad := range []string{
+		`{"filter":{"blocked_regex":["("]}}`,
+		`{"admin_token":"x"}`,
+		`{"platforms":{"twitch":{"oauth_token":"x"}}}`,
+		`{"restart_required":{"http_addr":":9000"}}`,
+		`{"unknown_key":123}`,
+	} {
+		if code, _ := patchCfg("secret-admin-token", bad); code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got %d", bad, code)
+		}
+	}
+
+	// Oversized patch (> 64 KiB) -> 413.
+	tooBig := `{"filter":{"blocked_words":["` + strings.Repeat("a", 65*1024) + `"]}}`
+	if code, _ := patchCfg("secret-admin-token", tooBig); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized body, got %d", code)
+	}
+
+	// Valid patch updates filter and pubsub.publish_filter live.
+	validPatch := `{
+		"filter": {"blocked_words": ["badword"], "blocked_regex": ["(?i)scam\\d+"]},
+		"pubsub": {"publish_filter": {"events": ["chat"]}}
+	}`
+	code, body := patchCfg("secret-admin-token", validPatch)
+	if code != http.StatusOK {
+		t.Fatalf("expected 200 on valid patch, got %d: %s", code, string(body))
+	}
+	var snap config.RuntimeConfig
+	if err := json.Unmarshal(body, &snap); err != nil {
+		t.Fatalf("decode patch response: %v", err)
+	}
+	if len(snap.Filter.BlockedWords) != 1 || snap.Filter.BlockedWords[0] != "badword" {
+		t.Fatalf("unexpected updated filter: %+v", snap.Filter)
+	}
+
+	// Subscribe to SSE stream and verify live hub.Publish honors new filter + publish_filter.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	sreq, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/chats/stream", nil)
+	sres, err := http.DefaultClient.Do(sreq)
+	if err != nil {
+		t.Fatalf("GET SSE: %v", err)
+	}
+	defer func() { _ = sres.Body.Close() }()
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		// Blocked by updated filter word/regex.
+		hub.Publish(chat.Message{ID: "blk1", Platform: chat.PlatformTwitch, Username: "u1", Text: "contains badword", Event: chat.EventChat})
+		hub.Publish(chat.Message{ID: "blk2", Platform: chat.PlatformTwitch, Username: "u2", Text: "visit scam99", Event: chat.EventChat})
+		// Allowed in history, but excluded by updated publish_filter (events=["chat"]).
+		hub.Publish(chat.Message{ID: "hist-only", Platform: chat.PlatformTwitch, Username: "vip", Text: "$10", Event: chat.EventSuperchat})
+		// Allowed in both history and pub/sub.
+		hub.Publish(chat.Message{ID: "live-chat", Platform: chat.PlatformTwitch, Username: "u3", Text: "hello world", Event: chat.EventChat})
+	}()
+
+	scanner := bufio.NewScanner(sres.Body)
+	var dataLine string
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.HasPrefix(line, "data: ") {
+			dataLine = strings.TrimPrefix(line, "data: ")
+			break
+		}
+	}
+	if !strings.Contains(dataLine, `"id":"live-chat"`) {
+		t.Fatalf("expected SSE live-chat after runtime patch, got %q", dataLine)
+	}
+
+	hist := hub.LatestN(10, chat.Filter{})
+	if len(hist) != 2 || hist[0].ID != "hist-only" || hist[1].ID != "live-chat" {
+		t.Fatalf("expected only [hist-only, live-chat] in history, got %+v", hist)
 	}
 }

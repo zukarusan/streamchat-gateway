@@ -129,6 +129,11 @@ func (h *Hub) IngestLocal(msgs []Message) IngestResult {
 	var toCapture []Message
 	var toFanOut []Message
 
+	h.cfgMu.RLock()
+	policy := h.policy
+	publishFilter := h.publishFilter
+	h.cfgMu.RUnlock()
+
 	h.histMu.Lock()
 	for _, m := range msgs {
 		origTSZero := m.Timestamp.IsZero()
@@ -177,7 +182,7 @@ func (h *Hub) IngestLocal(msgs []Message) IngestResult {
 			continue
 		}
 
-		if !h.policy.Allow(m) {
+		if !policy.Allow(m) {
 			if m.ID != "" {
 				res.Ignored = append(res.Ignored, m.ID)
 			}
@@ -203,7 +208,7 @@ func (h *Hub) IngestLocal(msgs []Message) IngestResult {
 			res.Added = append(res.Added, m.ID)
 		}
 		toCapture = append(toCapture, m)
-		if h.publishFilter.Matches(m) {
+		if publishFilter.Matches(m) {
 			toFanOut = append(toFanOut, m)
 		}
 	}
