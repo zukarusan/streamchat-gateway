@@ -13,6 +13,9 @@ service ChatGatewayService {
   rpc StartRecording(StartRecordingRequest) returns (StartRecordingResponse);
   rpc GetRecording(GetRecordingRequest) returns (GetRecordingResponse);
   rpc GetState(GetStateRequest) returns (GetStateResponse);
+  rpc ListConnections(ListConnectionsRequest) returns (ListConnectionsResponse);
+  rpc AddConnection(AddConnectionRequest) returns (AddConnectionResponse);
+  rpc RemoveConnection(RemoveConnectionRequest) returns (RemoveConnectionResponse);
 }
 
 message ChatMessage {
@@ -34,6 +37,7 @@ message ChatFilter {
   repeated string events = 3;
   repeated string users = 4;
   string contains = 5;
+  repeated string video_ids = 6;
 }
 
 message GetChatsRequest {
@@ -109,4 +113,38 @@ message GetStateRequest {}
 message GetStateResponse {
   repeated ServiceStatus services = 1;
   int64 viewers = 2;
+}
+
+message ConnectionInfo {
+  string id = 1;
+  string platform = 2;
+  string target = 3;
+  string source = 4;
+  string state = 5;
+  google.protobuf.Timestamp started_at = 6;
+  string error = 7;
+}
+
+message ListConnectionsRequest {}
+
+message ListConnectionsResponse {
+  repeated ConnectionInfo connections = 1;
+}
+
+message AddConnectionRequest {
+  string platform = 1;
+  string target = 2;
+}
+
+message AddConnectionResponse {
+  ConnectionInfo connection = 1;
+}
+
+message RemoveConnectionRequest {
+  string id = 1;
+}
+
+message RemoveConnectionResponse {
+  bool ok = 1;
+  string id = 2;
 }

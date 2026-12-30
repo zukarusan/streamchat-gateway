@@ -19,12 +19,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ChatGatewayService_GetChats_FullMethodName       = "/chat.v1.ChatGatewayService/GetChats"
-	ChatGatewayService_StreamChats_FullMethodName    = "/chat.v1.ChatGatewayService/StreamChats"
-	ChatGatewayService_SendChat_FullMethodName       = "/chat.v1.ChatGatewayService/SendChat"
-	ChatGatewayService_StartRecording_FullMethodName = "/chat.v1.ChatGatewayService/StartRecording"
-	ChatGatewayService_GetRecording_FullMethodName   = "/chat.v1.ChatGatewayService/GetRecording"
-	ChatGatewayService_GetState_FullMethodName       = "/chat.v1.ChatGatewayService/GetState"
+	ChatGatewayService_GetChats_FullMethodName         = "/chat.v1.ChatGatewayService/GetChats"
+	ChatGatewayService_StreamChats_FullMethodName      = "/chat.v1.ChatGatewayService/StreamChats"
+	ChatGatewayService_SendChat_FullMethodName         = "/chat.v1.ChatGatewayService/SendChat"
+	ChatGatewayService_StartRecording_FullMethodName   = "/chat.v1.ChatGatewayService/StartRecording"
+	ChatGatewayService_GetRecording_FullMethodName     = "/chat.v1.ChatGatewayService/GetRecording"
+	ChatGatewayService_GetState_FullMethodName         = "/chat.v1.ChatGatewayService/GetState"
+	ChatGatewayService_ListConnections_FullMethodName  = "/chat.v1.ChatGatewayService/ListConnections"
+	ChatGatewayService_AddConnection_FullMethodName    = "/chat.v1.ChatGatewayService/AddConnection"
+	ChatGatewayService_RemoveConnection_FullMethodName = "/chat.v1.ChatGatewayService/RemoveConnection"
 )
 
 // ChatGatewayServiceClient is the client API for ChatGatewayService service.
@@ -37,6 +40,9 @@ type ChatGatewayServiceClient interface {
 	StartRecording(ctx context.Context, in *StartRecordingRequest, opts ...grpc.CallOption) (*StartRecordingResponse, error)
 	GetRecording(ctx context.Context, in *GetRecordingRequest, opts ...grpc.CallOption) (*GetRecordingResponse, error)
 	GetState(ctx context.Context, in *GetStateRequest, opts ...grpc.CallOption) (*GetStateResponse, error)
+	ListConnections(ctx context.Context, in *ListConnectionsRequest, opts ...grpc.CallOption) (*ListConnectionsResponse, error)
+	AddConnection(ctx context.Context, in *AddConnectionRequest, opts ...grpc.CallOption) (*AddConnectionResponse, error)
+	RemoveConnection(ctx context.Context, in *RemoveConnectionRequest, opts ...grpc.CallOption) (*RemoveConnectionResponse, error)
 }
 
 type chatGatewayServiceClient struct {
@@ -116,6 +122,36 @@ func (c *chatGatewayServiceClient) GetState(ctx context.Context, in *GetStateReq
 	return out, nil
 }
 
+func (c *chatGatewayServiceClient) ListConnections(ctx context.Context, in *ListConnectionsRequest, opts ...grpc.CallOption) (*ListConnectionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListConnectionsResponse)
+	err := c.cc.Invoke(ctx, ChatGatewayService_ListConnections_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *chatGatewayServiceClient) AddConnection(ctx context.Context, in *AddConnectionRequest, opts ...grpc.CallOption) (*AddConnectionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddConnectionResponse)
+	err := c.cc.Invoke(ctx, ChatGatewayService_AddConnection_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *chatGatewayServiceClient) RemoveConnection(ctx context.Context, in *RemoveConnectionRequest, opts ...grpc.CallOption) (*RemoveConnectionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveConnectionResponse)
+	err := c.cc.Invoke(ctx, ChatGatewayService_RemoveConnection_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ChatGatewayServiceServer is the server API for ChatGatewayService service.
 // All implementations must embed UnimplementedChatGatewayServiceServer
 // for forward compatibility.
@@ -126,6 +162,9 @@ type ChatGatewayServiceServer interface {
 	StartRecording(context.Context, *StartRecordingRequest) (*StartRecordingResponse, error)
 	GetRecording(context.Context, *GetRecordingRequest) (*GetRecordingResponse, error)
 	GetState(context.Context, *GetStateRequest) (*GetStateResponse, error)
+	ListConnections(context.Context, *ListConnectionsRequest) (*ListConnectionsResponse, error)
+	AddConnection(context.Context, *AddConnectionRequest) (*AddConnectionResponse, error)
+	RemoveConnection(context.Context, *RemoveConnectionRequest) (*RemoveConnectionResponse, error)
 	mustEmbedUnimplementedChatGatewayServiceServer()
 }
 
@@ -153,6 +192,15 @@ func (UnimplementedChatGatewayServiceServer) GetRecording(context.Context, *GetR
 }
 func (UnimplementedChatGatewayServiceServer) GetState(context.Context, *GetStateRequest) (*GetStateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetState not implemented")
+}
+func (UnimplementedChatGatewayServiceServer) ListConnections(context.Context, *ListConnectionsRequest) (*ListConnectionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListConnections not implemented")
+}
+func (UnimplementedChatGatewayServiceServer) AddConnection(context.Context, *AddConnectionRequest) (*AddConnectionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddConnection not implemented")
+}
+func (UnimplementedChatGatewayServiceServer) RemoveConnection(context.Context, *RemoveConnectionRequest) (*RemoveConnectionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveConnection not implemented")
 }
 func (UnimplementedChatGatewayServiceServer) mustEmbedUnimplementedChatGatewayServiceServer() {}
 func (UnimplementedChatGatewayServiceServer) testEmbeddedByValue()                            {}
@@ -276,6 +324,60 @@ func _ChatGatewayService_GetState_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ChatGatewayService_ListConnections_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListConnectionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChatGatewayServiceServer).ListConnections(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChatGatewayService_ListConnections_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChatGatewayServiceServer).ListConnections(ctx, req.(*ListConnectionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ChatGatewayService_AddConnection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddConnectionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChatGatewayServiceServer).AddConnection(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChatGatewayService_AddConnection_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChatGatewayServiceServer).AddConnection(ctx, req.(*AddConnectionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ChatGatewayService_RemoveConnection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveConnectionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChatGatewayServiceServer).RemoveConnection(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChatGatewayService_RemoveConnection_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChatGatewayServiceServer).RemoveConnection(ctx, req.(*RemoveConnectionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ChatGatewayService_ServiceDesc is the grpc.ServiceDesc for ChatGatewayService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -302,6 +404,18 @@ var ChatGatewayService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetState",
 			Handler:    _ChatGatewayService_GetState_Handler,
+		},
+		{
+			MethodName: "ListConnections",
+			Handler:    _ChatGatewayService_ListConnections_Handler,
+		},
+		{
+			MethodName: "AddConnection",
+			Handler:    _ChatGatewayService_AddConnection_Handler,
+		},
+		{
+			MethodName: "RemoveConnection",
+			Handler:    _ChatGatewayService_RemoveConnection_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

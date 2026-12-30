@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ const maxEventsBodyBytes = 1 << 20 // 1 MiB
 
 type Server struct {
 	hub        *chat.Hub
+	conns      *chat.ConnectionManager
 	adminToken string
 	mux        *http.ServeMux
 }
@@ -32,6 +34,9 @@ func New(hub *chat.Hub, adminToken string) *Server {
 	}
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /v1/state", s.handleGetState)
+	s.mux.HandleFunc("GET /v1/connections", s.handleListConnections)
+	s.mux.HandleFunc("POST /v1/connections", s.handleAddConnection)
+	s.mux.HandleFunc("DELETE /v1/connections/{id}", s.handleRemoveConnection)
 	s.mux.HandleFunc("POST /v1/events", s.handleIngestEvents)
 	s.mux.HandleFunc("GET /v1/chats", s.handleGetChats)
 	s.mux.HandleFunc("GET /v1/chats/stream", s.handleStreamChats)
@@ -39,6 +44,10 @@ func New(hub *chat.Hub, adminToken string) *Server {
 	s.mux.HandleFunc("GET /v1/recordings/{id}", s.handleGetRecording)
 	s.mux.HandleFunc("POST /v1/admin/send", s.handleAdminSend)
 	return s
+}
+
+func (s *Server) SetConnectionManager(cm *chat.ConnectionManager) {
+	s.conns = cm
 }
 
 func (s *Server) Handler() http.Handler {
@@ -54,6 +63,93 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleGetState(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.hub.State())
+}
+
+func (s *Server) handleListConnections(w http.ResponseWriter, _ *http.Request) {
+	if s.conns == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"connections": []chat.ConnectionInfo{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"connections": s.conns.List()})
+}
+
+type addConnectionRequest struct {
+	Platform chat.Platform `json:"platform"`
+	Target   string        `json:"target"`
+}
+
+func (s *Server) handleAddConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if s.conns == nil {
+		writeError(w, http.StatusNotImplemented, "connections api not configured")
+		return
+	}
+
+	var req addConnectionRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+
+	info, err := s.conns.Add(req.Platform, req.Target)
+	if err != nil {
+		var existsErr *chat.ConnectionExistsError
+		switch {
+		case errors.As(err, &existsErr):
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": existsErr.Error(),
+				"id":    existsErr.ID,
+			})
+		case errors.Is(err, chat.ErrConnectionExists):
+			writeError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, chat.ErrInvalidInput):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, chat.ErrUnknownPlatform):
+			writeError(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, chat.ErrTooManyConnections):
+			writeError(w, http.StatusTooManyRequests, err.Error())
+		default:
+			writeError(w, http.StatusBadGateway, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, info)
+}
+
+func (s *Server) handleRemoveConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if s.conns == nil {
+		writeError(w, http.StatusNotImplemented, "connections api not configured")
+		return
+	}
+
+	id := r.PathValue("id")
+	if err := s.conns.Remove(r.Context(), id); err != nil {
+		switch {
+		case errors.Is(err, chat.ErrConnectionNotFound):
+			writeError(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, chat.ErrStaticConnection):
+			writeError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			writeError(w, http.StatusGatewayTimeout, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
 }
 
 func (s *Server) handleIngestEvents(w http.ResponseWriter, r *http.Request) {
@@ -151,9 +247,9 @@ func (s *Server) handleGetChats(w http.ResponseWriter, r *http.Request) {
 
 	var msgs []chat.Message
 	if !from.IsZero() || !to.IsZero() {
-		msgs = s.hub.QueryRange(limit, from, to, parseFilter(r))
+		msgs = s.hub.QueryRange(limit, from, to, ParseFilter(r))
 	} else {
-		msgs = s.hub.Query(limit, window, parseFilter(r))
+		msgs = s.hub.Query(limit, window, ParseFilter(r))
 	}
 	if msgs == nil {
 		msgs = []chat.Message{}
@@ -173,7 +269,7 @@ func (s *Server) handleStreamChats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	flusher.Flush()
 
-	ch := s.hub.Subscribe(r.Context(), parseFilter(r), 64)
+	ch := s.hub.Subscribe(r.Context(), ParseFilter(r), 64)
 	keepalive := time.NewTicker(20 * time.Second)
 	defer keepalive.Stop()
 
@@ -226,8 +322,9 @@ func (s *Server) handleStartRecording(w http.ResponseWriter, r *http.Request) {
 		startAt = parsed.UTC()
 	}
 
+	filter := mergeFilters(ParseFilter(r), req.Filter)
 	// Recording outlives the HTTP trigger request.
-	rec, err := s.hub.StartRecording(context.Background(), startAt, dur, req.Filter)
+	rec, err := s.hub.StartRecording(context.Background(), startAt, dur, filter)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -290,19 +387,34 @@ func (s *Server) authorized(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(s.adminToken)) == 1
 }
 
-func parseFilter(r *http.Request) chat.Filter {
+// ParseFilter extracts message filters from query params, merging channel and video_id CSV aliases.
+func ParseFilter(r *http.Request) chat.Filter {
 	q := r.URL.Query()
 	var f chat.Filter
 	for _, p := range splitCSV(q["platform"]) {
 		f.Platforms = append(f.Platforms, chat.Platform(p))
 	}
-	f.Channels = splitCSV(q["channel"])
+	f.Channels = append(splitCSV(q["channel"]), splitCSV(q["video_id"])...)
 	for _, e := range splitCSV(q["event"]) {
 		f.Events = append(f.Events, chat.EventType(e))
 	}
 	f.Users = splitCSV(q["user"])
 	f.Contains = q.Get("contains")
 	return f
+}
+
+func mergeFilters(query, body chat.Filter) chat.Filter {
+	out := chat.Filter{
+		Platforms: append(slices.Clone(body.Platforms), query.Platforms...),
+		Channels:  append(slices.Clone(body.Channels), query.Channels...),
+		Events:    append(slices.Clone(body.Events), query.Events...),
+		Users:     append(slices.Clone(body.Users), query.Users...),
+		Contains:  body.Contains,
+	}
+	if out.Contains == "" {
+		out.Contains = query.Contains
+	}
+	return out
 }
 
 func splitCSV(vals []string) []string {

@@ -260,3 +260,191 @@ func TestHTTPStateAndIngestEvents(t *testing.T) {
 		t.Fatalf("unexpected batch ingest result: %+v", bir)
 	}
 }
+
+func TestHTTPConnectionsAPI(t *testing.T) {
+	hub := chat.NewHub(chat.Options{HistorySize: 10})
+
+	// Nil manager: GET returns empty list, POST/DELETE require auth then return 501.
+	nilSrv := httptest.NewServer(New(hub, "secret").Handler())
+	defer nilSrv.Close()
+
+	listRes, err := http.Get(nilSrv.URL + "/v1/connections")
+	if err != nil || listRes.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/connections (nil cm) = %v, %v", listRes, err)
+	}
+	var listBody struct {
+		Connections []chat.ConnectionInfo `json:"connections"`
+	}
+	_ = json.NewDecoder(listRes.Body).Decode(&listBody)
+	_ = listRes.Body.Close()
+	if listBody.Connections == nil || len(listBody.Connections) != 0 {
+		t.Fatalf("expected empty non-nil connections slice, got %+v", listBody.Connections)
+	}
+
+	doReq := func(method, url, token, body string, out any) int {
+		t.Helper()
+		req, err := http.NewRequest(method, url, bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, url, err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		if out != nil {
+			_ = json.NewDecoder(res.Body).Decode(out)
+		}
+		return res.StatusCode
+	}
+
+	if code := doReq(http.MethodPost, nilSrv.URL+"/v1/connections", "", `{"platform":"kick","target":"123"}`, nil); code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", code)
+	}
+	if code := doReq(http.MethodPost, nilSrv.URL+"/v1/connections", "secret", `{"platform":"kick","target":"123"}`, nil); code != http.StatusNotImplemented {
+		t.Fatalf("expected 501 with nil manager, got %d", code)
+	}
+	if code := doReq(http.MethodDelete, nilSrv.URL+"/v1/connections/kick:123", "secret", "", nil); code != http.StatusNotImplemented {
+		t.Fatalf("expected 501 delete with nil manager, got %d", code)
+	}
+
+	// Configured ConnectionManager with max 1 runtime slot.
+	cm := chat.NewConnectionManager(context.Background(), hub, func(_ context.Context, p chat.Platform, target string) (chat.Adapter, error) {
+		if target == "999" {
+			return nil, chat.ErrUnknownPlatform
+		}
+		return &fakeSender{platform: p}, nil
+	}, chat.WithMaxConnections(1))
+	defer cm.Wait()
+	cm.RegisterStatic(chat.PlatformTwitch, "staticch")
+
+	srv := New(hub, "secret")
+	srv.SetConnectionManager(cm)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Unauthenticated GET lists static connection.
+	listBody.Connections = nil
+	if code := doReq(http.MethodGet, ts.URL+"/v1/connections", "", "", &listBody); code != http.StatusOK || len(listBody.Connections) != 1 || listBody.Connections[0].Source != "static" {
+		t.Fatalf("unexpected GET /v1/connections: status=%d body=%+v", code, listBody)
+	}
+
+	// 400 invalid input.
+	if code := doReq(http.MethodPost, ts.URL+"/v1/connections", "secret", `{"platform":"kick","target":"not-a-number"}`, nil); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 invalid input, got %d", code)
+	}
+
+	// 404 unknown platform from factory.
+	if code := doReq(http.MethodPost, ts.URL+"/v1/connections", "secret", `{"platform":"kick","target":"999"}`, nil); code != http.StatusNotFound {
+		t.Fatalf("expected 404 unknown platform, got %d", code)
+	}
+
+	// 201 create YouTube connection via URL.
+	var created chat.ConnectionInfo
+	if code := doReq(http.MethodPost, ts.URL+"/v1/connections", "secret", `{"platform":"youtube","target":"https://youtu.be/dQw4w9WgXcQ"}`, &created); code != http.StatusCreated || created.ID != "youtube:dQw4w9WgXcQ" || created.Source != "runtime" {
+		t.Fatalf("expected 201 youtube connection, got status=%d body=%+v", code, created)
+	}
+
+	// 409 duplicate with existing id.
+	var dupBody map[string]string
+	if code := doReq(http.MethodPost, ts.URL+"/v1/connections", "secret", `{"platform":"youtube","target":"dQw4w9WgXcQ"}`, &dupBody); code != http.StatusConflict || dupBody["id"] != "youtube:dQw4w9WgXcQ" {
+		t.Fatalf("expected 409 with existing id, got status=%d body=%+v", code, dupBody)
+	}
+
+	// 429 cap reached.
+	if code := doReq(http.MethodPost, ts.URL+"/v1/connections", "secret", `{"platform":"kick","target":"123"}`, nil); code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 cap reached, got %d", code)
+	}
+
+	// 409 deleting static, 404 deleting missing, 401 without token, 200 deleting runtime.
+	if code := doReq(http.MethodDelete, ts.URL+"/v1/connections/twitch:staticch", "secret", "", nil); code != http.StatusConflict {
+		t.Fatalf("expected 409 deleting static, got %d", code)
+	}
+	if code := doReq(http.MethodDelete, ts.URL+"/v1/connections/kick:missing", "secret", "", nil); code != http.StatusNotFound {
+		t.Fatalf("expected 404 deleting missing, got %d", code)
+	}
+	if code := doReq(http.MethodDelete, ts.URL+"/v1/connections/youtube:dQw4w9WgXcQ", "", "", nil); code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 deleting without token, got %d", code)
+	}
+	var delBody map[string]any
+	if code := doReq(http.MethodDelete, ts.URL+"/v1/connections/youtube:dQw4w9WgXcQ", "secret", "", &delBody); code != http.StatusOK || delBody["ok"] != true || delBody["id"] != "youtube:dQw4w9WgXcQ" {
+		t.Fatalf("expected 200 deleting runtime, got status=%d body=%+v", code, delBody)
+	}
+}
+
+func TestHTTPVideoIDAliasFilter(t *testing.T) {
+	hub := chat.NewHub(chat.Options{HistorySize: 20})
+	now := time.Now().UTC()
+	recTime := now.Add(-2 * time.Minute)
+	hub.Publish(chat.Message{ID: "a", Platform: chat.PlatformYouTube, Channel: "vidA", Username: "u1", Text: "bword-a", Event: chat.EventChat, Timestamp: recTime})
+	hub.Publish(chat.Message{ID: "b", Platform: chat.PlatformYouTube, Channel: "vidB", Username: "u2", Text: "bword-b", Event: chat.EventChat, Timestamp: recTime})
+	hub.Publish(chat.Message{ID: "c", Platform: chat.PlatformYouTube, Channel: "vidC", Username: "u3", Text: "bword-c", Event: chat.EventChat, Timestamp: recTime})
+
+	ts := httptest.NewServer(New(hub, "").Handler())
+	defer ts.Close()
+
+	// GET /v1/chats?channel=vidA&video_id=vidB
+	resp, err := http.Get(ts.URL + "/v1/chats?channel=vidA&video_id=vidB,")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/chats alias = %v, %v", resp, err)
+	}
+	var qRes struct {
+		Messages []chat.Message `json:"messages"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&qRes)
+	_ = resp.Body.Close()
+	if len(qRes.Messages) != 2 || qRes.Messages[0].ID != "a" || qRes.Messages[1].ID != "b" {
+		t.Fatalf("unexpected alias query messages: %+v", qRes.Messages)
+	}
+
+	// GET /v1/chats/stream?video_id=vidA,vidB
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	sreq, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/chats/stream?video_id=vidA,vidB", nil)
+	sres, err := http.DefaultClient.Do(sreq)
+	if err != nil {
+		t.Fatalf("GET SSE video_id: %v", err)
+	}
+	defer func() { _ = sres.Body.Close() }()
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		hub.Publish(chat.Message{ID: "skip-c", Platform: chat.PlatformYouTube, Channel: "vidC", Username: "u", Text: "nope"})
+		hub.Publish(chat.Message{ID: "hit-b", Platform: chat.PlatformYouTube, Channel: "vidB", Username: "u", Text: "yes"})
+	}()
+
+	scanner := bufio.NewScanner(sres.Body)
+	var dataLine string
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.HasPrefix(line, "data: ") {
+			dataLine = strings.TrimPrefix(line, "data: ")
+			break
+		}
+	}
+	if !strings.Contains(dataLine, `"id":"hit-b"`) {
+		t.Fatalf("expected SSE hit-b, got %q", dataLine)
+	}
+
+	// POST /v1/recordings merges query video_id with JSON filter; body contains wins over query contains.
+	past := recTime.Add(-30 * time.Second).Format(time.RFC3339)
+	recBody := `{"start_at":"` + past + `","duration":"1m","filter":{"channels":["vidB"],"contains":"bword"}}`
+	recRes, err := http.Post(ts.URL+"/v1/recordings?video_id=vidA&contains=qword", "application/json", bytes.NewBufferString(recBody))
+	if err != nil || recRes.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/recordings merge = %v, %v", recRes, err)
+	}
+	var started chat.Recording
+	_ = json.NewDecoder(recRes.Body).Decode(&started)
+	_ = recRes.Body.Close()
+
+	// Both vidA (from query video_id) and vidB (from JSON channels) match body contains "bword"; vidC is excluded.
+	if !started.Done || len(started.Messages) != 2 || started.Messages[0].ID != "a" || started.Messages[1].ID != "b" {
+		t.Fatalf("expected merged recording to capture messages a and b, got %+v", started)
+	}
+}

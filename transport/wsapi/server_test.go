@@ -326,3 +326,68 @@ func TestWSCheckOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestWSVideoIDFilter(t *testing.T) {
+	hub := chat.NewHub(chat.Options{HistorySize: 10})
+	hub.SetServiceStatus(chat.ServiceStatus{
+		TypeID:          "youtube",
+		InstanceID:      "default",
+		Name:            "youtube",
+		Enabled:         true,
+		ConnectionState: chat.StateConnected,
+		Viewers:         10,
+	})
+	now := time.Now().UTC()
+	hub.Publish(chat.Message{ID: "a", Platform: chat.PlatformYouTube, Channel: "vidA", Username: "u1", Text: "one", Timestamp: now})
+	hub.Publish(chat.Message{ID: "b", Platform: chat.PlatformYouTube, Channel: "vidB", Username: "u2", Text: "two", Timestamp: now})
+	hub.Publish(chat.Message{ID: "c", Platform: chat.PlatformYouTube, Channel: "vidC", Username: "u3", Text: "three", Timestamp: now})
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /v1/ws", New(hub))
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/v1/ws?video_id=vidA,vidB"
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("dial ws: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	// HELLO and STATES_CHANGED remain unfiltered.
+	if f := readFrame(t, conn); f.Type != "HELLO" {
+		t.Fatalf("frame 1 = %q, want HELLO", f.Type)
+	}
+	if f := readFrame(t, conn); f.Type != "STATES_CHANGED" {
+		t.Fatalf("frame 2 = %q, want STATES_CHANGED", f.Type)
+	}
+
+	// Snapshot includes only vidA and vidB.
+	snapFrame := readFrame(t, conn)
+	if snapFrame.Type != "NEW_MESSAGES_RECEIVED" {
+		t.Fatalf("frame 3 = %q, want NEW_MESSAGES_RECEIVED", snapFrame.Type)
+	}
+	var mp messagesPayload
+	if err := json.Unmarshal(snapFrame.Data, &mp); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	if len(mp.Messages) != 2 || mp.Messages[0].ID != "a" || mp.Messages[1].ID != "b" {
+		t.Fatalf("unexpected filtered snapshot: %+v", mp.Messages)
+	}
+
+	// Live deltas skip vidC and deliver vidA.
+	hub.Publish(chat.Message{ID: "live-c", Platform: chat.PlatformYouTube, Channel: "vidC", Username: "u", Text: "skip"})
+	hub.Publish(chat.Message{ID: "live-a", Platform: chat.PlatformYouTube, Channel: "vidA", Username: "u", Text: "keep"})
+
+	live := readNextEventFrame(t, conn)
+	mp = messagesPayload{}
+	if err := json.Unmarshal(live.Data, &mp); err != nil {
+		t.Fatalf("unmarshal live: %v", err)
+	}
+	if len(mp.Messages) != 1 || mp.Messages[0].ID != "live-a" {
+		t.Fatalf("expected live-a, got %+v", mp.Messages)
+	}
+}

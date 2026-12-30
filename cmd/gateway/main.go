@@ -74,12 +74,50 @@ func run(cfgPath string, logger *slog.Logger) error {
 		}
 	}()
 
+	factory := func(connCtx context.Context, platform chat.Platform, target string) (chat.Adapter, error) {
+		switch platform {
+		case chat.PlatformTwitch:
+			return twitch.New(twitch.Config{
+				Channels:   []string{target},
+				Username:   cfg.Platforms.Twitch.Username,
+				OAuthToken: cfg.Platforms.Twitch.OAuthToken,
+			}), nil
+		case chat.PlatformYouTube:
+			ytCfg := youtube.Config{
+				UseOfficialAPI: cfg.Platforms.YouTube.UseOfficialAPI,
+				APIKey:         cfg.Platforms.YouTube.APIKey,
+				OAuthToken:     cfg.Platforms.YouTube.OAuthToken,
+				PollInterval:   cfg.Platforms.YouTube.PollInterval,
+				Logger:         logger,
+			}
+			if cfg.Platforms.YouTube.UseOfficialAPI {
+				ytCfg.LiveChatIDs = []string{target}
+			} else {
+				ytCfg.VideoIDs = []string{target}
+			}
+			return youtube.New(connCtx, ytCfg)
+		case chat.PlatformKick:
+			return kick.New(kick.Config{
+				ChatroomIDs:     []string{target},
+				PusherURL:       cfg.Platforms.Kick.PusherURL,
+				UserAccessToken: cfg.Platforms.Kick.UserAccessToken,
+				Logger:          logger,
+			})
+		default:
+			return nil, fmt.Errorf("%w: %s", chat.ErrUnknownPlatform, platform)
+		}
+	}
+	cm := chat.NewConnectionManager(ctx, hub, factory, chat.WithYouTubeLiveChatIDs(cfg.Platforms.YouTube.UseOfficialAPI))
+
 	if cfg.Platforms.Twitch.Enabled {
 		register(twitch.New(twitch.Config{
 			Channels:   cfg.Platforms.Twitch.Channels,
 			Username:   cfg.Platforms.Twitch.Username,
 			OAuthToken: cfg.Platforms.Twitch.OAuthToken,
 		}))
+		for _, ch := range cfg.Platforms.Twitch.Channels {
+			cm.RegisterStatic(chat.PlatformTwitch, ch)
+		}
 	}
 	if cfg.Platforms.YouTube.Enabled {
 		ytAdp, err := youtube.New(ctx, youtube.Config{
@@ -95,6 +133,15 @@ func run(cfgPath string, logger *slog.Logger) error {
 			return fmt.Errorf("init youtube adapter: %w", err)
 		}
 		register(ytAdp)
+		if cfg.Platforms.YouTube.UseOfficialAPI {
+			for _, id := range cfg.Platforms.YouTube.LiveChatIDs {
+				cm.RegisterStatic(chat.PlatformYouTube, id)
+			}
+		} else {
+			for _, id := range cfg.Platforms.YouTube.VideoIDs {
+				cm.RegisterStatic(chat.PlatformYouTube, id)
+			}
+		}
 	}
 	if cfg.Platforms.Kick.Enabled {
 		kickAdp, err := kick.New(kick.Config{
@@ -107,6 +154,9 @@ func run(cfgPath string, logger *slog.Logger) error {
 			return fmt.Errorf("init kick adapter: %w", err)
 		}
 		register(kickAdp)
+		for _, id := range cfg.Platforms.Kick.ChatroomIDs {
+			cm.RegisterStatic(chat.PlatformKick, id)
+		}
 	}
 
 	go hub.Start(ctx)
@@ -129,7 +179,9 @@ func run(cfgPath string, logger *slog.Logger) error {
 		}
 		mux.Handle("GET /media", media.Handler(signer, media.WithMaxBytes(cfg.Media.MaxBytes)))
 	}
-	mux.Handle("/", httpapi.New(hub, cfg.Server.AdminToken).Handler())
+	httpHandler := httpapi.New(hub, cfg.Server.AdminToken)
+	httpHandler.SetConnectionManager(cm)
+	mux.Handle("/", httpHandler.Handler())
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.HTTPAddr,
@@ -149,7 +201,9 @@ func run(cfgPath string, logger *slog.Logger) error {
 		return fmt.Errorf("grpc listen %s: %w", cfg.Server.GRPCAddr, err)
 	}
 	grpcSrv := grpc.NewServer()
-	chatv1.RegisterChatGatewayServiceServer(grpcSrv, grpcapi.New(hub, cfg.Server.AdminToken))
+	grpcHandler := grpcapi.New(hub, cfg.Server.AdminToken)
+	grpcHandler.SetConnectionManager(cm)
+	chatv1.RegisterChatGatewayServiceServer(grpcSrv, grpcHandler)
 	reflection.Register(grpcSrv)
 	go func() {
 		logger.Info("grpc listening", "addr", cfg.Server.GRPCAddr)
@@ -166,6 +220,7 @@ func run(cfgPath string, logger *slog.Logger) error {
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
 	grpcSrv.GracefulStop()
+	cm.Wait()
 	return nil
 }
 

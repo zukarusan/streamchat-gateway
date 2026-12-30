@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,11 +20,16 @@ import (
 type Server struct {
 	chatv1.UnimplementedChatGatewayServiceServer
 	hub        *chat.Hub
+	conns      *chat.ConnectionManager
 	adminToken string
 }
 
 func New(hub *chat.Hub, adminToken string) *Server {
 	return &Server{hub: hub, adminToken: adminToken}
+}
+
+func (s *Server) SetConnectionManager(cm *chat.ConnectionManager) {
+	s.conns = cm
 }
 
 func (s *Server) GetChats(_ context.Context, req *chatv1.GetChatsRequest) (*chatv1.GetChatsResponse, error) {
@@ -139,6 +145,68 @@ func (s *Server) GetState(_ context.Context, _ *chatv1.GetStateRequest) (*chatv1
 	}, nil
 }
 
+func (s *Server) ListConnections(_ context.Context, _ *chatv1.ListConnectionsRequest) (*chatv1.ListConnectionsResponse, error) {
+	if s.conns == nil {
+		return &chatv1.ListConnectionsResponse{}, nil
+	}
+	list := s.conns.List()
+	out := make([]*chatv1.ConnectionInfo, len(list))
+	for i, c := range list {
+		out[i] = toProtoConnection(c)
+	}
+	return &chatv1.ListConnectionsResponse{Connections: out}, nil
+}
+
+func (s *Server) AddConnection(ctx context.Context, req *chatv1.AddConnectionRequest) (*chatv1.AddConnectionResponse, error) {
+	if !s.authorized(ctx) {
+		return nil, status.Error(codes.Unauthenticated, "unauthorized")
+	}
+	if s.conns == nil {
+		return nil, status.Error(codes.Unimplemented, "connections api not configured")
+	}
+	info, err := s.conns.Add(chat.Platform(req.GetPlatform()), req.GetTarget())
+	if err != nil {
+		switch {
+		case errors.Is(err, chat.ErrInvalidInput):
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		case errors.Is(err, chat.ErrUnknownPlatform):
+			return nil, status.Error(codes.NotFound, err.Error())
+		case errors.Is(err, chat.ErrConnectionExists):
+			return nil, status.Error(codes.AlreadyExists, err.Error())
+		case errors.Is(err, chat.ErrTooManyConnections):
+			return nil, status.Error(codes.ResourceExhausted, err.Error())
+		default:
+			return nil, status.Error(codes.Unavailable, err.Error())
+		}
+	}
+	return &chatv1.AddConnectionResponse{Connection: toProtoConnection(info)}, nil
+}
+
+func (s *Server) RemoveConnection(ctx context.Context, req *chatv1.RemoveConnectionRequest) (*chatv1.RemoveConnectionResponse, error) {
+	if !s.authorized(ctx) {
+		return nil, status.Error(codes.Unauthenticated, "unauthorized")
+	}
+	if s.conns == nil {
+		return nil, status.Error(codes.Unimplemented, "connections api not configured")
+	}
+	id := req.GetId()
+	if err := s.conns.Remove(ctx, id); err != nil {
+		switch {
+		case errors.Is(err, chat.ErrConnectionNotFound):
+			return nil, status.Error(codes.NotFound, err.Error())
+		case errors.Is(err, chat.ErrStaticConnection):
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		case errors.Is(err, context.Canceled):
+			return nil, status.Error(codes.Canceled, err.Error())
+		case errors.Is(err, context.DeadlineExceeded):
+			return nil, status.Error(codes.DeadlineExceeded, err.Error())
+		default:
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
+	return &chatv1.RemoveConnectionResponse{Ok: true, Id: id}, nil
+}
+
 func (s *Server) authorized(ctx context.Context) bool {
 	if s.adminToken == "" {
 		return true
@@ -163,7 +231,7 @@ func fromProtoFilter(pf *chatv1.ChatFilter) chat.Filter {
 	for _, p := range pf.GetPlatforms() {
 		f.Platforms = append(f.Platforms, chat.Platform(p))
 	}
-	f.Channels = pf.GetChannels()
+	f.Channels = append(slices.Clone(pf.GetChannels()), pf.GetVideoIds()...)
 	for _, e := range pf.GetEvents() {
 		f.Events = append(f.Events, chat.EventType(e))
 	}
@@ -198,5 +266,17 @@ func toProtoRecording(r chat.Recording) *chatv1.Recording {
 		EndAt:    timestamppb.New(r.EndAt),
 		Done:     r.Done,
 		Messages: msgs,
+	}
+}
+
+func toProtoConnection(c chat.ConnectionInfo) *chatv1.ConnectionInfo {
+	return &chatv1.ConnectionInfo{
+		Id:        c.ID,
+		Platform:  string(c.Platform),
+		Target:    c.Target,
+		Source:    c.Source,
+		State:     c.State,
+		StartedAt: timestamppb.New(c.StartedAt),
+		Error:     c.Error,
 	}
 }
