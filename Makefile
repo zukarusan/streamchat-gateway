@@ -1,3 +1,9 @@
+ifeq ($(OS),Windows_NT)
+GATEWAY_BIN := bin/gateway.exe
+else
+GATEWAY_BIN := bin/gateway
+endif
+
 .PHONY: proto lint test test-race build run check
 
 proto:
@@ -14,7 +20,7 @@ test-race:
 	go test -race ./...
 
 build:
-	go build -o bin/gateway ./cmd/gateway
+	go build -o $(GATEWAY_BIN) ./cmd/gateway
 
 run:
 	go run ./cmd/gateway -config config.yaml
