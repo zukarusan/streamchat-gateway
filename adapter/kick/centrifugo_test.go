@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,21 @@ func TestParseNegotiateURL(t *testing.T) {
 		{name: "ws_url", body: `{"ws_url":"wss://b.example/ws"}`, want: "wss://b.example/ws"},
 		{name: "connection.url", body: `{"connection":{"url":"wss://c.example/ws"}}`, want: "wss://c.example/ws"},
 		{name: "data.url", body: `{"data":{"url":"wss://d.example/ws"}}`, want: "wss://d.example/ws"},
+		{
+			name: "connections centrifugo",
+			body: `{"data":{"connections":[{"credentials":{"url":"wss://realtime.us-east-1.platform.kick.com/connection/websocket"},"provider":"centrifugo"}],"mode":"websocket"},"message":"success"}`,
+			want: "wss://realtime.us-east-1.platform.kick.com/connection/websocket",
+		},
+		{
+			name: "connections prefers centrifugo",
+			body: `{"data":{"connections":[{"credentials":{"url":"wss://other.example/ws"},"provider":"pusher"},{"credentials":{"url":"wss://centri.example/ws"},"provider":"Centrifugo"}]}}`,
+			want: "wss://centri.example/ws",
+		},
+		{
+			name: "connections fallback first non-empty",
+			body: `{"data":{"connections":[{"credentials":{"url":""},"provider":"centrifugo"},{"credentials":{"url":"wss://fallback.example/ws"},"provider":"custom"}]}}`,
+			want: "wss://fallback.example/ws",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,6 +64,7 @@ func TestCentrifugoNegotiateTokenFramesAndMessages(t *testing.T) {
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	srvErrs := make(chan error, 8)
 	pongCh := make(chan string, 1)
+	negotiatedClientID := make(chan string, 1)
 	var wsURL string
 
 	mux := http.NewServeMux()
@@ -64,12 +81,37 @@ func TestCentrifugoNegotiateTokenFramesAndMessages(t *testing.T) {
 		if len(req.Capabilities.AcceptedProviders) != 1 || req.Capabilities.AcceptedProviders[0].Provider != "centrifugo" {
 			srvErrs <- errors.New("missing centrifugo capability")
 		}
+		select {
+		case negotiatedClientID <- req.Client.ID:
+		default:
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"data": map[string]any{"url": wsURL},
+			"data": map[string]any{
+				"connections": []map[string]any{
+					{
+						"provider":    "centrifugo",
+						"credentials": map[string]any{"url": wsURL},
+					},
+				},
+				"mode": "websocket",
+			},
+			"message": "success",
 		})
 	})
-	mux.HandleFunc("POST /api/v1/realtime/auth/connection", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /api/v1/realtime/auth/connection", func(w http.ResponseWriter, r *http.Request) {
+		var authReq struct {
+			ClientID string `json:"client_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&authReq); err != nil {
+			srvErrs <- err
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+		wantClientID := <-negotiatedClientID
+		if authReq.ClientID == "" || authReq.ClientID != wantClientID {
+			srvErrs <- errors.New("auth client_id did not match negotiate client.id")
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"data": map[string]any{"token": "tok-123"},
@@ -199,72 +241,76 @@ func TestCentrifugoNegotiateTokenFramesAndMessages(t *testing.T) {
 	}
 }
 
-func TestCentrifugoContinuesWithoutTokenOnAuthError(t *testing.T) {
-	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
-	rawConnect := make(chan string, 1)
-	var wsURL string
+func TestCentrifugoAuthFailureDoesNotDialWS(t *testing.T) {
+	cases := []struct {
+		name     string
+		wantErr  string
+		authFunc func(w http.ResponseWriter, r *http.Request)
+	}{
+		{
+			name:    "http 400",
+			wantErr: "400",
+			authFunc: func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "bad request", http.StatusBadRequest)
+			},
+		},
+		{
+			name:    "empty token",
+			wantErr: "empty token",
+			authFunc: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{"token": "  "},
+				})
+			},
+		},
+	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/v1/realtime/channels/99/chat/connection", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ws_url": wsURL})
-	})
-	mux.HandleFunc("POST /api/v1/realtime/auth/connection", func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "unavailable", http.StatusNotFound)
-	})
-	mux.HandleFunc("GET /ws", func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.Close() }()
-		_, msg, err := conn.ReadMessage()
-		if err == nil {
-			rawConnect <- string(msg)
-		}
-		for {
-			if _, _, err := conn.ReadMessage(); err != nil {
-				return
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var wsDialed atomic.Bool
+			var wsURL string
+
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /api/v1/realtime/channels/99/chat/connection", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{
+						"connections": []map[string]any{
+							{
+								"provider":    "centrifugo",
+								"credentials": map[string]any{"url": wsURL},
+							},
+						},
+					},
+				})
+			})
+			mux.HandleFunc("POST /api/v1/realtime/auth/connection", tc.authFunc)
+			mux.HandleFunc("GET /ws", func(w http.ResponseWriter, _ *http.Request) {
+				wsDialed.Store(true)
+				http.Error(w, "unexpected ws dial", http.StatusInternalServerError)
+			})
+
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			wsURL = "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+
+			ad, err := New(Config{
+				ChatroomIDs: []string{"99"},
+				WebBaseURL:  srv.URL,
+			})
+			if err != nil {
+				t.Fatalf("new adapter: %v", err)
 			}
-		}
-	})
 
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	wsURL = "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
-
-	ad, err := New(Config{
-		ChatroomIDs: []string{"99"},
-		WebBaseURL:  srv.URL,
-	})
-	if err != nil {
-		t.Fatalf("new adapter: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		done <- ad.Run(ctx, make(chan chat.Message, 1))
-	}()
-
-	select {
-	case frame := <-rawConnect:
-		if strings.Contains(frame, `"token"`) {
-			t.Fatalf("expected token omitted when auth failed, got %s", frame)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for connect frame")
-	}
-
-	cancel()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("expected context.Canceled, got %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for cancel")
+			err = ad.connectAndReadCentrifugo(context.Background(), make(chan chat.Message, 1))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+			if wsDialed.Load() {
+				t.Fatal("expected websocket dial to be skipped when auth fails")
+			}
+		})
 	}
 }
 
