@@ -44,3 +44,7 @@ Keep packages flat and dependencies pointing inward:
   - `fix`, `perf`, `refactor`: bump PATCH (or increment pre-release number while in alpha/beta).
 - **Caveats sync:** On every version tag bump, review and update `CAVEATS.md` if any limitations, shortcuts, or platform caveats changed or were resolved.
 - Never move or delete an already pushed release tag (breaks Go module checksum verification).
+
+## Subagent Workflow
+
+- Orchestrate changes through the workspace subagent pipeline (`Explorer` -> `PM` -> `Developer` -> `Reviewer` -> `Tester`) defined in `../.agents/README.md` (`.agents/agents/*.md`), executing inside an isolated git worktree branch (`.worktrees/<slug>`).
