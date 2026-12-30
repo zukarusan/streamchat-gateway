@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: streamchat-gateway-config
+  labels:
+    app: streamchat-gateway
+data:
+  config.yaml: |
+    server:
+      http_addr: ":8080"
+      grpc_addr: ":9090"
+    hub:
+      history_size: 2000
+    filter:
+      blocked_users:
+        - "nightbot"
+      blocked_words: []
+      blocked_regex: []
+    pubsub:
+      publish_filter:
+        events:
+          - "superchat"
+          - "sub"
+          - "gift"
+          - "raid"
+    platforms:
+      twitch:
+        enabled: true
+        channels:
+          - "channel_name"
+        username: "bot_username"
+      youtube:
+        enabled: false
+        live_chat_ids: []
+        poll_interval: 5s
+      kick:
+        enabled: false
+        chatroom_ids: []
+# Inject secrets (ADMIN_TOKEN, TWITCH_OAUTH_TOKEN, YOUTUBE_API_KEY,
+# YOUTUBE_OAUTH_TOKEN, KICK_USER_ACCESS_TOKEN) via a Kubernetes Secret + envFrom.

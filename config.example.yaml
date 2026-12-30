@@ -1,0 +1,50 @@
+server:
+  http_addr: ":8080"
+  grpc_addr: ":9090"
+  admin_token: "" # override via ADMIN_TOKEN env var
+
+hub:
+  history_size: 2000
+
+# Ecosystem-only chat filters (drop matching messages before storage & pub/sub).
+filter:
+  blocked_users:
+    - "nightbot"
+  blocked_words:
+    - "free-nitro"
+  blocked_regex:
+    - "(?i)https?://scam\\.example"
+
+# Selective pub/sub gate: leave fields empty to publish all allowed messages.
+pubsub:
+  publish_filter:
+    events:
+      - "superchat"
+      - "sub"
+      - "gift"
+      - "raid"
+    users: []
+    platforms: []
+
+platforms:
+  twitch:
+    enabled: false
+    channels:
+      - "channel_name"
+    username: "bot_username"
+    oauth_token: "" # override via TWITCH_OAUTH_TOKEN (format: oauth:xxxx; empty = read-only)
+
+  youtube:
+    enabled: false
+    api_key: ""     # override via YOUTUBE_API_KEY
+    oauth_token: "" # override via YOUTUBE_OAUTH_TOKEN (required for admin send)
+    live_chat_ids:
+      - "Cg0KC..."
+    poll_interval: 5s
+
+  kick:
+    enabled: false
+    chatroom_ids:
+      - "123456"
+    pusher_url: ""        # empty uses default Kick Pusher WebSocket URL
+    user_access_token: "" # override via KICK_USER_ACCESS_TOKEN (required for admin send)

@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package chat.v1;
+
+option go_package = "github.com/zukarusan/streamchat-gateway/gen/chat/v1;chatv1";
+
+import "google/protobuf/timestamp.proto";
+
+service ChatGatewayService {
+  rpc GetChats(GetChatsRequest) returns (GetChatsResponse);
+  rpc StreamChats(StreamChatsRequest) returns (stream StreamChatsResponse);
+  rpc SendChat(SendChatRequest) returns (SendChatResponse);
+}
+
+message ChatMessage {
+  string id = 1;
+  string platform = 2;
+  string channel = 3;
+  string user_id = 4;
+  string username = 5;
+  string text = 6;
+  string event = 7;
+  google.protobuf.Timestamp timestamp = 8;
+  repeated string badges = 9;
+  map<string, string> meta = 10;
+}
+
+message ChatFilter {
+  repeated string platforms = 1;
+  repeated string channels = 2;
+  repeated string events = 3;
+  repeated string users = 4;
+  string contains = 5;
+}
+
+message GetChatsRequest {
+  int32 limit = 1;
+  int64 window_seconds = 2;
+  ChatFilter filter = 3;
+}
+
+message GetChatsResponse {
+  repeated ChatMessage messages = 1;
+}
+
+message StreamChatsRequest {
+  ChatFilter filter = 1;
+}
+
+message StreamChatsResponse {
+  ChatMessage message = 1;
+}
+
+message SendChatRequest {
+  string platform = 1;
+  string channel = 2;
+  string text = 3;
+}
+
+message SendChatResponse {
+  bool ok = 1;
+}

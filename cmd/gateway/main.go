@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/reflection"
+
+	"github.com/zukarusan/streamchat-gateway/adapter/kick"
+	"github.com/zukarusan/streamchat-gateway/adapter/twitch"
+	"github.com/zukarusan/streamchat-gateway/adapter/youtube"
+	"github.com/zukarusan/streamchat-gateway/chat"
+	"github.com/zukarusan/streamchat-gateway/config"
+	chatv1 "github.com/zukarusan/streamchat-gateway/gen/chat/v1"
+	"github.com/zukarusan/streamchat-gateway/transport/grpcapi"
+	"github.com/zukarusan/streamchat-gateway/transport/httpapi"
+)
+
+func main() {
+	cfgPath := flag.String("config", os.Getenv("CONFIG_PATH"), "path to YAML config file")
+	flag.Parse()
+
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if err := run(*cfgPath, logger); err != nil {
+		logger.Error("gateway failed", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(cfgPath string, logger *slog.Logger) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	policy, err := chat.NewIngressPolicy(cfg.Filter.BlockedUsers, cfg.Filter.BlockedWords, cfg.Filter.BlockedRegex)
+	if err != nil {
+		return fmt.Errorf("build ingress policy: %w", err)
+	}
+
+	hub := chat.NewHub(chat.Options{
+		HistorySize:   cfg.Hub.HistorySize,
+		IngressPolicy: policy,
+		PublishFilter: cfg.PubSub.PublishFilter,
+		Logger:        logger,
+	})
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if cfg.Platforms.Twitch.Enabled {
+		hub.Register(twitch.New(twitch.Config{
+			Channels:   cfg.Platforms.Twitch.Channels,
+			Username:   cfg.Platforms.Twitch.Username,
+			OAuthToken: cfg.Platforms.Twitch.OAuthToken,
+		}))
+	}
+	if cfg.Platforms.YouTube.Enabled {
+		ytAdp, err := youtube.New(ctx, youtube.Config{
+			APIKey:       cfg.Platforms.YouTube.APIKey,
+			OAuthToken:   cfg.Platforms.YouTube.OAuthToken,
+			LiveChatIDs:  cfg.Platforms.YouTube.LiveChatIDs,
+			PollInterval: cfg.Platforms.YouTube.PollInterval,
+			Logger:       logger,
+		})
+		if err != nil {
+			return fmt.Errorf("init youtube adapter: %w", err)
+		}
+		hub.Register(ytAdp)
+	}
+	if cfg.Platforms.Kick.Enabled {
+		kickAdp, err := kick.New(kick.Config{
+			ChatroomIDs:     cfg.Platforms.Kick.ChatroomIDs,
+			PusherURL:       cfg.Platforms.Kick.PusherURL,
+			UserAccessToken: cfg.Platforms.Kick.UserAccessToken,
+			Logger:          logger,
+		})
+		if err != nil {
+			return fmt.Errorf("init kick adapter: %w", err)
+		}
+		hub.Register(kickAdp)
+	}
+
+	go hub.Start(ctx)
+
+	httpSrv := &http.Server{
+		Addr:              cfg.Server.HTTPAddr,
+		Handler:           httpapi.New(hub, cfg.Server.AdminToken).Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		logger.Info("http+sse listening", "addr", cfg.Server.HTTPAddr)
+		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server error", "err", err)
+			stop()
+		}
+	}()
+
+	lis, err := net.Listen("tcp", cfg.Server.GRPCAddr)
+	if err != nil {
+		return fmt.Errorf("grpc listen %s: %w", cfg.Server.GRPCAddr, err)
+	}
+	grpcSrv := grpc.NewServer()
+	chatv1.RegisterChatGatewayServiceServer(grpcSrv, grpcapi.New(hub, cfg.Server.AdminToken))
+	reflection.Register(grpcSrv)
+	go func() {
+		logger.Info("grpc listening", "addr", cfg.Server.GRPCAddr)
+		if err := grpcSrv.Serve(lis); err != nil {
+			logger.Error("grpc server error", "err", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	logger.Info("shutting down")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = httpSrv.Shutdown(shutdownCtx)
+	grpcSrv.GracefulStop()
+	return nil
+}
