@@ -126,6 +126,7 @@ func (h *Hub) IngestLocal(msgs []Message) IngestResult {
 		return res
 	}
 
+	receivedAt := time.Now().UTC()
 	var toCapture []Message
 	var toFanOut []Message
 
@@ -141,7 +142,7 @@ func (h *Hub) IngestLocal(msgs []Message) IngestResult {
 			m.Event = EventChat
 		}
 		if origTSZero {
-			m.Timestamp = time.Now().UTC()
+			m.Timestamp = receivedAt
 		}
 
 		idx, found := h.findHistoryIndexLocked(m.ID)
@@ -215,7 +216,7 @@ func (h *Hub) IngestLocal(msgs []Message) IngestResult {
 	h.histMu.Unlock()
 
 	for _, m := range toCapture {
-		h.captureForRecordings(m)
+		h.captureForRecordings(m, receivedAt)
 	}
 	for _, ev := range toFanOut {
 		h.fanOut(ev)

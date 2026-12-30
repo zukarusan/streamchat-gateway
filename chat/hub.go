@@ -133,11 +133,12 @@ func cloneFilter(f Filter) Filter {
 
 // Publish ingests a single message, applies ecosystem filtering, stores it, and broadcasts to matching subscribers.
 func (h *Hub) Publish(m Message) bool {
+	receivedAt := time.Now().UTC()
 	if m.Event == "" {
 		m.Event = EventChat
 	}
 	if m.Timestamp.IsZero() {
-		m.Timestamp = time.Now().UTC()
+		m.Timestamp = receivedAt
 	}
 	h.cfgMu.RLock()
 	policy := h.policy
@@ -156,7 +157,7 @@ func (h *Hub) Publish(m Message) bool {
 	}
 	h.histMu.Unlock()
 
-	h.captureForRecordings(m)
+	h.captureForRecordings(m, receivedAt)
 
 	if !publishFilter.Matches(m) {
 		return true
