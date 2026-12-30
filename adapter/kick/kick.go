@@ -1,12 +1,14 @@
 package kick
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -15,11 +17,10 @@ import (
 	"github.com/zukarusan/streamchat-gateway/chat"
 )
 
-const defaultPusherURL = "wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?protocol=7&client=js&version=8.4.0-rc2&flash=false"
-
 type Config struct {
 	ChatroomIDs     []string
-	PusherURL       string
+	PusherURL       string // Optional override; when set, uses legacy Pusher WebSocket transport instead of Centrifugo.
+	WebBaseURL      string // Base URL for Kick Centrifugo negotiation (defaults to https://web.kick.com).
 	UserAccessToken string // Required for Kick official API admin send via gokick.
 	Logger          *slog.Logger
 }
@@ -31,9 +32,10 @@ type Adapter struct {
 }
 
 func New(cfg Config) (*Adapter, error) {
-	if cfg.PusherURL == "" {
-		cfg.PusherURL = defaultPusherURL
+	if cfg.WebBaseURL == "" {
+		cfg.WebBaseURL = defaultWebBaseURL
 	}
+	cfg.WebBaseURL = strings.TrimRight(cfg.WebBaseURL, "/")
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -62,9 +64,14 @@ func (a *Adapter) Run(ctx context.Context, out chan<- chat.Message) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	// shortcut: Kick read uses Pusher WebSocket; if Kick changes app key, set platforms.kick.pusher_url in config.
+	// shortcut: Kick read defaults to undocumented Centrifugo web negotiation; override with platforms.kick.pusher_url if needed.
 	for {
-		err := a.connectAndRead(ctx, out)
+		var err error
+		if a.cfg.PusherURL != "" {
+			err = a.connectAndRead(ctx, out)
+		} else {
+			err = a.connectAndReadCentrifugo(ctx, out)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -80,7 +87,10 @@ func (a *Adapter) Run(ctx context.Context, out chan<- chat.Message) error {
 }
 
 func (a *Adapter) connectAndRead(ctx context.Context, out chan<- chat.Message) error {
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, a.cfg.PusherURL, nil)
+	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, a.cfg.PusherURL, nil)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	if err != nil {
 		return err
 	}
@@ -163,10 +173,32 @@ type kickChatPayload struct {
 }
 
 func parseKickEvent(env pusherEnvelope) (chat.Message, bool) {
-	switch env.Event {
-	case `App\Events\ChatMessageEvent`:
+	return parseKickEventData(env.Event, env.Channel, json.RawMessage(env.Data))
+}
+
+func unwrapJSONPayload(raw json.RawMessage) []byte {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err == nil {
+			return []byte(s)
+		}
+	}
+	return trimmed
+}
+
+func parseKickEventData(event, channel string, rawData json.RawMessage) (chat.Message, bool) {
+	data := unwrapJSONPayload(rawData)
+	if len(data) == 0 {
+		return chat.Message{}, false
+	}
+	switch event {
+	case `App\Events\ChatMessageEvent`, `App\Events\ChatMessageSentEvent`, "ChatMessageSentEvent":
 		var p kickChatPayload
-		if err := json.Unmarshal([]byte(env.Data), &p); err != nil {
+		if err := json.Unmarshal(data, &p); err != nil {
 			return chat.Message{}, false
 		}
 		ts, err := time.Parse(time.RFC3339Nano, p.CreatedAt)
@@ -195,11 +227,11 @@ func parseKickEvent(env pusherEnvelope) (chat.Message, bool) {
 		}, true
 	case `App\Events\SubscriptionEvent`, `App\Events\GiftedSubscriptionsEvent`:
 		eventType := chat.EventSub
-		if env.Event == `App\Events\GiftedSubscriptionsEvent` {
+		if event == `App\Events\GiftedSubscriptionsEvent` {
 			eventType = chat.EventGift
 		}
 		var raw map[string]any
-		if err := json.Unmarshal([]byte(env.Data), &raw); err != nil {
+		if err := json.Unmarshal(data, &raw); err != nil {
 			return chat.Message{}, false
 		}
 		username, _ := raw["username"].(string)
@@ -208,9 +240,9 @@ func parseKickEvent(env pusherEnvelope) (chat.Message, bool) {
 		}
 		return chat.Message{
 			Platform:  chat.PlatformKick,
-			Channel:   env.Channel,
+			Channel:   channel,
 			Username:  username,
-			Text:      env.Event,
+			Text:      event,
 			Event:     eventType,
 			Timestamp: time.Now().UTC(),
 		}, true
