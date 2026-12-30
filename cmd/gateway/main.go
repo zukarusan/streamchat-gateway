@@ -24,6 +24,7 @@ import (
 	chatv1 "github.com/zukarusan/streamchat-gateway/gen/chat/v1"
 	"github.com/zukarusan/streamchat-gateway/transport/grpcapi"
 	"github.com/zukarusan/streamchat-gateway/transport/httpapi"
+	"github.com/zukarusan/streamchat-gateway/transport/wsapi"
 )
 
 func main() {
@@ -108,9 +109,13 @@ func run(cfgPath string, logger *slog.Logger) error {
 
 	go hub.Start(ctx)
 
+	mux := http.NewServeMux()
+	mux.Handle("GET /v1/ws", wsapi.New(hub))
+	mux.Handle("/", httpapi.New(hub, cfg.Server.AdminToken).Handler())
+
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.HTTPAddr,
-		Handler:           httpapi.New(hub, cfg.Server.AdminToken).Handler(),
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {
