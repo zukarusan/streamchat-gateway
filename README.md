@@ -38,7 +38,7 @@ Loaded via Viper (`mapstructure` tags) from `-config <path>` / `CONFIG_PATH` wit
 ### Key Environment Variables
 
 - `HTTP_ADDR` (default `:18080`), `GRPC_ADDR` (default `:19090`)
-- `ADMIN_TOKEN` (Bearer token for admin send endpoints)
+- `ADMIN_TOKEN` (Bearer token for admin send and `/v1/connections` mutations)
 - `TWITCH_OAUTH_TOKEN` (`oauth:...`; omit for anonymous read-only)
 - `YOUTUBE_USE_OFFICIAL_API` (`false` = free InnerTube via `video_ids`; `true` = Data API v3 via `live_chat_ids`)
 - `YOUTUBE_API_KEY`, `YOUTUBE_OAUTH_TOKEN` (OAuth required for admin send)
@@ -49,9 +49,13 @@ Loaded via Viper (`mapstructure` tags) from `-config <path>` / `CONFIG_PATH` wit
 | Method & Path | Description |
 |---|---|
 | `GET /healthz` | Health check and dropped subscriber message count |
-| `GET /v1/chats` | Query chats (`limit`, `window`, or `from` & `to` RFC3339, plus `platform`, `channel`, `event`, `user`, `contains`) |
-| `GET /v1/chats/stream` | Realtime SSE stream with the same filter query params (20s keepalive) |
-| `POST /v1/recordings` | Start timed recording (`{"start_at":"...","duration":"1m","filter":{...}}`) |
+| `GET /v1/connections` | List static (`config.yaml`) and runtime stream connections |
+| `POST /v1/connections` | Add runtime stream (`Authorization: Bearer <ADMIN_TOKEN>`, body `{"platform":"youtube|twitch|kick","target":"..."}`) |
+| `DELETE /v1/connections/{id}` | Remove runtime stream (`Authorization: Bearer <ADMIN_TOKEN>`); static entries return `409` |
+| `GET /v1/chats` | Query chats (`limit`, `window`, or `from` & `to` RFC3339, plus `platform`, `channel`, `video_id`, `event`, `user`, `contains`) |
+| `GET /v1/chats/stream` | Realtime SSE stream with the same filter query params including `video_id` CSV alias (20s keepalive) |
+| `GET /v1/ws` | WebSocket live stream with snapshot + delta sync; supports same filter query params (`channel`, `video_id`, etc.) |
+| `POST /v1/recordings` | Start timed recording (`{"start_at":"...","duration":"1m","filter":{...}}`; merges query-string filters including `video_id`) |
 | `GET /v1/recordings/{id}` | Fetch recording status and captured messages |
 | `POST /v1/admin/send` | Send message to a platform (`Authorization: Bearer <ADMIN_TOKEN>`, body `{"platform","channel","text"}`) |
 
@@ -59,10 +63,14 @@ Loaded via Viper (`mapstructure` tags) from `-config <path>` / `CONFIG_PATH` wit
 
 Defined in [proto/chat/v1/chat.proto](proto/chat/v1/chat.proto) (`chat.v1.ChatGatewayService`):
 
-- `GetChats(GetChatsRequest) returns (GetChatsResponse)`
+- `GetChats(GetChatsRequest) returns (GetChatsResponse)` (`ChatFilter` supports `channels` and `video_ids` alias)
 - `StreamChats(StreamChatsRequest) returns (stream StreamChatsResponse)`
 - `StartRecording(StartRecordingRequest) returns (StartRecordingResponse)`
 - `GetRecording(GetRecordingRequest) returns (GetRecordingResponse)`
+- `GetState(GetStateRequest) returns (GetStateResponse)`
+- `ListConnections(ListConnectionsRequest) returns (ListConnectionsResponse)`
+- `AddConnection(AddConnectionRequest) returns (AddConnectionResponse)` (metadata `authorization: Bearer <ADMIN_TOKEN>`)
+- `RemoveConnection(RemoveConnectionRequest) returns (RemoveConnectionResponse)` (metadata `authorization: Bearer <ADMIN_TOKEN>`)
 - `SendChat(SendChatRequest) returns (SendChatResponse)` (metadata `authorization: Bearer <ADMIN_TOKEN>`)
 
 ## Go SDK Example

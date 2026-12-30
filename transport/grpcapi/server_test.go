@@ -3,6 +3,7 @@ package grpcapi
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,5 +131,119 @@ func TestGRPCQueryStreamAndAdminSend(t *testing.T) {
 	}
 	if got := st.GetServices()[0]; got.GetTypeId() != "twitch" || got.GetConnectionState() != string(chat.StateConnected) || got.GetFollowers() != -1 {
 		t.Fatalf("unexpected ServiceStatus: %+v", got)
+	}
+}
+
+func TestGRPCConnectionsAndVideoIDFilter(t *testing.T) {
+	hub := chat.NewHub(chat.Options{HistorySize: 20})
+	now := time.Now().UTC().Add(-2 * time.Minute)
+	hub.Publish(chat.Message{ID: "a", Platform: chat.PlatformYouTube, Channel: "vidA", Username: "u1", Text: "one", Timestamp: now})
+	hub.Publish(chat.Message{ID: "b", Platform: chat.PlatformYouTube, Channel: "vidB", Username: "u2", Text: "two", Timestamp: now})
+	hub.Publish(chat.Message{ID: "c", Platform: chat.PlatformYouTube, Channel: "vidC", Username: "u3", Text: "three", Timestamp: now})
+
+	lis := bufconn.Listen(1024 * 1024)
+	srv := grpc.NewServer()
+	grpcHandler := New(hub, "secret")
+	chatv1.RegisterChatGatewayServiceServer(srv, grpcHandler)
+	go func() { _ = srv.Serve(lis) }()
+	defer srv.Stop()
+
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatalf("grpc dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	client := chatv1.NewChatGatewayServiceClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	authCtx := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer secret")
+
+	// Nil manager behavior.
+	if res, err := client.ListConnections(ctx, &chatv1.ListConnectionsRequest{}); err != nil || len(res.GetConnections()) != 0 {
+		t.Fatalf("ListConnections (nil cm) = %v, %v", res, err)
+	}
+	if _, err := client.AddConnection(ctx, &chatv1.AddConnectionRequest{Platform: "kick", Target: "123"}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated, got %v", err)
+	}
+	if _, err := client.AddConnection(authCtx, &chatv1.AddConnectionRequest{Platform: "kick", Target: "123"}); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("expected Unimplemented, got %v", err)
+	}
+	if _, err := client.RemoveConnection(authCtx, &chatv1.RemoveConnectionRequest{Id: "kick:123"}); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("expected Unimplemented delete, got %v", err)
+	}
+
+	// Wire ConnectionManager with cap 1 and a static connection.
+	cm := chat.NewConnectionManager(context.Background(), hub, func(_ context.Context, p chat.Platform, _ string) (chat.Adapter, error) {
+		return &fakeSender{platform: p}, nil
+	}, chat.WithMaxConnections(1))
+	defer cm.Wait()
+	cm.RegisterStatic(chat.PlatformTwitch, "staticch")
+	grpcHandler.SetConnectionManager(cm)
+
+	listRes, err := client.ListConnections(ctx, &chatv1.ListConnectionsRequest{})
+	if err != nil || len(listRes.GetConnections()) != 1 || listRes.GetConnections()[0].GetSource() != "static" {
+		t.Fatalf("ListConnections = %v, %v", listRes, err)
+	}
+
+	if _, err := client.AddConnection(authCtx, &chatv1.AddConnectionRequest{Platform: "kick", Target: "bad"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("expected InvalidArgument, got %v", err)
+	}
+	addRes, err := client.AddConnection(authCtx, &chatv1.AddConnectionRequest{Platform: "youtube", Target: "https://youtu.be/dQw4w9WgXcQ"})
+	if err != nil || addRes.GetConnection().GetId() != "youtube:dQw4w9WgXcQ" {
+		t.Fatalf("AddConnection = %v, %v", addRes, err)
+	}
+	if _, err := client.AddConnection(authCtx, &chatv1.AddConnectionRequest{Platform: "youtube", Target: "dQw4w9WgXcQ"}); status.Code(err) != codes.AlreadyExists || !strings.Contains(err.Error(), "youtube:dQw4w9WgXcQ") {
+		t.Fatalf("expected AlreadyExists with id, got %v", err)
+	}
+	if _, err := client.AddConnection(authCtx, &chatv1.AddConnectionRequest{Platform: "kick", Target: "123"}); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("expected ResourceExhausted, got %v", err)
+	}
+	if _, err := client.RemoveConnection(authCtx, &chatv1.RemoveConnectionRequest{Id: "twitch:staticch"}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("expected FailedPrecondition, got %v", err)
+	}
+	if _, err := client.RemoveConnection(authCtx, &chatv1.RemoveConnectionRequest{Id: "kick:missing"}); status.Code(err) != codes.NotFound {
+		t.Fatalf("expected NotFound, got %v", err)
+	}
+	rmRes, err := client.RemoveConnection(authCtx, &chatv1.RemoveConnectionRequest{Id: "youtube:dQw4w9WgXcQ"})
+	if err != nil || !rmRes.GetOk() || rmRes.GetId() != "youtube:dQw4w9WgXcQ" {
+		t.Fatalf("RemoveConnection = %v, %v", rmRes, err)
+	}
+
+	// ChatFilter.video_ids aggregation across GetChats, StreamChats, StartRecording.
+	getRes, err := client.GetChats(ctx, &chatv1.GetChatsRequest{
+		Filter: &chatv1.ChatFilter{Channels: []string{"vidA"}, VideoIds: []string{"vidB"}},
+	})
+	if err != nil || len(getRes.GetMessages()) != 2 || getRes.GetMessages()[0].GetId() != "a" || getRes.GetMessages()[1].GetId() != "b" {
+		t.Fatalf("GetChats video_ids = %v, %v", getRes, err)
+	}
+
+	stream, err := client.StreamChats(ctx, &chatv1.StreamChatsRequest{
+		Filter: &chatv1.ChatFilter{VideoIds: []string{"vidB"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamChats video_ids: %v", err)
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		hub.Publish(chat.Message{ID: "skip-c", Platform: chat.PlatformYouTube, Channel: "vidC", Username: "u", Text: "no"})
+		hub.Publish(chat.Message{ID: "hit-b", Platform: chat.PlatformYouTube, Channel: "vidB", Username: "u", Text: "yes"})
+	}()
+	ev, err := stream.Recv()
+	if err != nil || ev.GetMessage().GetId() != "hit-b" {
+		t.Fatalf("StreamChats video_ids recv = %v, %v", ev, err)
+	}
+
+	fromTS := timestamppb.New(now.Add(-30 * time.Second))
+	recRes, err := client.StartRecording(ctx, &chatv1.StartRecordingRequest{
+		StartAt:         fromTS,
+		DurationSeconds: 60,
+		Filter:          &chatv1.ChatFilter{VideoIds: []string{"vidA"}},
+	})
+	if err != nil || !recRes.GetRecording().GetDone() || len(recRes.GetRecording().GetMessages()) != 1 || recRes.GetRecording().GetMessages()[0].GetId() != "a" {
+		t.Fatalf("StartRecording video_ids = %v, %v", recRes, err)
 	}
 }

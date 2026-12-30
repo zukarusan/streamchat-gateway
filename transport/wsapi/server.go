@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/zukarusan/streamchat-gateway/chat"
+	"github.com/zukarusan/streamchat-gateway/transport/httpapi"
 )
 
 const (
@@ -100,11 +101,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
+	filter := httpapi.ParseFilter(r)
+
 	// Subscribe before snapshotting so updates emitted during handshake are not lost.
-	events := s.hub.Subscribe(ctx, chat.Filter{}, subBufferSize)
+	events := s.hub.Subscribe(ctx, filter, subBufferSize)
 
 	snap := s.hub.State()
-	recent := s.hub.LatestN(snapshotMessageLimit, chat.Filter{})
+	recent := s.hub.LatestN(snapshotMessageLimit, filter)
 
 	if err := writeFrame(conn, Frame{
 		Type: "HELLO",
