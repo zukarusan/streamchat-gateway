@@ -117,6 +117,28 @@ func (s *Server) GetRecording(_ context.Context, req *chatv1.GetRecordingRequest
 	return &chatv1.GetRecordingResponse{Recording: toProtoRecording(rec)}, nil
 }
 
+func (s *Server) GetState(_ context.Context, _ *chatv1.GetStateRequest) (*chatv1.GetStateResponse, error) {
+	snap := s.hub.State()
+	svcs := make([]*chatv1.ServiceStatus, len(snap.Services))
+	for i, svc := range snap.Services {
+		svcs[i] = &chatv1.ServiceStatus{
+			TypeId:                svc.TypeID,
+			InstanceId:            svc.InstanceID,
+			Name:                  svc.Name,
+			Enabled:               svc.Enabled,
+			ConnectionState:       string(svc.ConnectionState),
+			Viewers:               int64(svc.Viewers),
+			ViewersCounterEnabled: svc.ViewersCounterEnabled,
+			Followers:             int64(svc.Followers),
+			Detail:                svc.Detail,
+		}
+	}
+	return &chatv1.GetStateResponse{
+		Services: svcs,
+		Viewers:  int64(snap.Viewers),
+	}, nil
+}
+
 func (s *Server) authorized(ctx context.Context) bool {
 	if s.adminToken == "" {
 		return true

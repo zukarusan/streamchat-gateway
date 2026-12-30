@@ -163,3 +163,100 @@ func TestHTTPQuerySSEAndAdminSend(t *testing.T) {
 		t.Fatalf("expected done recording with messages, got %+v", fetched)
 	}
 }
+
+func TestHTTPStateAndIngestEvents(t *testing.T) {
+	hub := chat.NewHub(chat.Options{HistorySize: 10})
+	hub.SetServiceStatus(chat.ServiceStatus{
+		TypeID:                "twitch",
+		InstanceID:            "default",
+		Name:                  "twitch",
+		Enabled:               true,
+		ConnectionState:       chat.StateConnected,
+		Viewers:               25,
+		ViewersCounterEnabled: true,
+		Followers:             100,
+	})
+	hub.SetServiceStatus(chat.ServiceStatus{
+		TypeID:                "kick",
+		InstanceID:            "default",
+		Name:                  "kick",
+		Enabled:               true,
+		ConnectionState:       chat.StateConnecting,
+		Viewers:               -1,
+		ViewersCounterEnabled: true,
+		Followers:             -1,
+	})
+
+	ts := httptest.NewServer(New(hub, "secret").Handler())
+	defer ts.Close()
+
+	// GET /v1/state
+	stateRes, err := http.Get(ts.URL + "/v1/state")
+	if err != nil || stateRes.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/state = %v, %v", stateRes, err)
+	}
+	var snap chat.StateSnapshot
+	_ = json.NewDecoder(stateRes.Body).Decode(&snap)
+	_ = stateRes.Body.Close()
+	if snap.Viewers != 25 || len(snap.Services) != 2 {
+		t.Fatalf("unexpected state snapshot: %+v", snap)
+	}
+
+	// POST /v1/events requires Bearer auth when admin_token is set.
+	single := `{"id":"e1","platform":"twitch","channel":"c","username":"alice","text":"hello"}`
+	unauthRes, err := http.Post(ts.URL+"/v1/events", "application/json", bytes.NewBufferString(single))
+	if err != nil || unauthRes.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %v %v", unauthRes, err)
+	}
+	_ = unauthRes.Body.Close()
+
+	postEvents := func(body string) (*http.Response, error) {
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/events", bytes.NewBufferString(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer secret")
+		req.Header.Set("Content-Type", "application/json")
+		return http.DefaultClient.Do(req)
+	}
+
+	// Malformed JSON and non-object/non-array payloads return 400.
+	for _, bad := range []string{`{bad`, ``, `null`, `"str"`} {
+		res, err := postEvents(bad)
+		if err != nil || res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for body %q, got %v %v", bad, res, err)
+		}
+		_ = res.Body.Close()
+	}
+
+	// Single object ingest.
+	res, err := postEvents(single)
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("POST single event = %v, %v", res, err)
+	}
+	var ir chat.IngestResult
+	_ = json.NewDecoder(res.Body).Decode(&ir)
+	_ = res.Body.Close()
+	if len(ir.Added) != 1 || ir.Added[0] != "e1" {
+		t.Fatalf("unexpected single ingest result: %+v", ir)
+	}
+
+	// Array ingest: duplicate ignore + new message + edit.
+	batch := `[
+		{"id":"e1","platform":"twitch","channel":"c","username":"alice","text":"dup"},
+		{"id":"e2","platform":"kick","channel":"c","username":"bob","text":"hi"},
+		{"id":"e1","platform":"twitch","channel":"c","text":"hello v2","edited":true}
+	]`
+	bRes, err := postEvents(batch)
+	if err != nil || bRes.StatusCode != http.StatusOK {
+		t.Fatalf("POST batch events = %v, %v", bRes, err)
+	}
+	var bir chat.IngestResult
+	_ = json.NewDecoder(bRes.Body).Decode(&bir)
+	_ = bRes.Body.Close()
+	if len(bir.Added) != 1 || bir.Added[0] != "e2" ||
+		len(bir.Ignored) != 1 || bir.Ignored[0] != "e1" ||
+		len(bir.Updated) != 1 || bir.Updated[0] != "e1" {
+		t.Fatalf("unexpected batch ingest result: %+v", bir)
+	}
+}

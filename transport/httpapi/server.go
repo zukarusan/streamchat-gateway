@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +15,8 @@ import (
 
 	"github.com/zukarusan/streamchat-gateway/chat"
 )
+
+const maxEventsBodyBytes = 1 << 20 // 1 MiB
 
 type Server struct {
 	hub        *chat.Hub
@@ -27,6 +31,8 @@ func New(hub *chat.Hub, adminToken string) *Server {
 		mux:        http.NewServeMux(),
 	}
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+	s.mux.HandleFunc("GET /v1/state", s.handleGetState)
+	s.mux.HandleFunc("POST /v1/events", s.handleIngestEvents)
 	s.mux.HandleFunc("GET /v1/chats", s.handleGetChats)
 	s.mux.HandleFunc("GET /v1/chats/stream", s.handleStreamChats)
 	s.mux.HandleFunc("POST /v1/recordings", s.handleStartRecording)
@@ -44,6 +50,55 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		"ok":      true,
 		"dropped": s.hub.Dropped(),
 	})
+}
+
+func (s *Server) handleGetState(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.hub.State())
+}
+
+func (s *Server) handleIngestEvents(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxEventsBodyBytes)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		writeError(w, http.StatusBadRequest, "empty json body")
+		return
+	}
+
+	var msgs []chat.Message
+	switch trimmed[0] {
+	case '[':
+		if err := json.Unmarshal(trimmed, &msgs); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json array body")
+			return
+		}
+	case '{':
+		var m chat.Message
+		if err := json.Unmarshal(trimmed, &m); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json object body")
+			return
+		}
+		msgs = []chat.Message{m}
+	default:
+		writeError(w, http.StatusBadRequest, "expected json object or array")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, s.hub.IngestLocal(msgs))
 }
 
 func (s *Server) handleGetChats(w http.ResponseWriter, r *http.Request) {

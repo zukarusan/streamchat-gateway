@@ -112,4 +112,23 @@ func TestGRPCQueryStreamAndAdminSend(t *testing.T) {
 	if err != nil || len(gotRec.GetRecording().GetMessages()) != 1 || gotRec.GetRecording().GetMessages()[0].GetId() != "range1" {
 		t.Fatalf("GetRecording = %v, %v", gotRec, err)
 	}
+
+	// GetState
+	hub.SetServiceStatus(chat.ServiceStatus{
+		TypeID:                "twitch",
+		InstanceID:            "default",
+		Name:                  "twitch",
+		Enabled:               true,
+		ConnectionState:       chat.StateConnected,
+		Viewers:               15,
+		ViewersCounterEnabled: true,
+		Followers:             -1,
+	})
+	st, err := client.GetState(ctx, &chatv1.GetStateRequest{})
+	if err != nil || st.GetViewers() != 15 || len(st.GetServices()) != 1 {
+		t.Fatalf("GetState = %v, %v", st, err)
+	}
+	if got := st.GetServices()[0]; got.GetTypeId() != "twitch" || got.GetConnectionState() != string(chat.StateConnected) || got.GetFollowers() != -1 {
+		t.Fatalf("unexpected ServiceStatus: %+v", got)
+	}
 }
