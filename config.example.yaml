@@ -1,6 +1,6 @@
 server:
-  http_addr: ":8080"
-  grpc_addr: ":9090"
+  http_addr: ":18080"
+  grpc_addr: ":19090"
   admin_token: "" # override via ADMIN_TOKEN env var
 
 hub:

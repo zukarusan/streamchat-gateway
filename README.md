@@ -37,14 +37,14 @@ Loaded via Viper (`mapstructure` tags) from `-config <path>` / `CONFIG_PATH` wit
 
 ### Key Environment Variables
 
-- `HTTP_ADDR` (default `:8080`), `GRPC_ADDR` (default `:9090`)
+- `HTTP_ADDR` (default `:18080`), `GRPC_ADDR` (default `:19090`)
 - `ADMIN_TOKEN` (Bearer token for admin send endpoints)
 - `TWITCH_OAUTH_TOKEN` (`oauth:...`; omit for anonymous read-only)
 - `YOUTUBE_USE_OFFICIAL_API` (`false` = free InnerTube via `video_ids`; `true` = Data API v3 via `live_chat_ids`)
 - `YOUTUBE_API_KEY`, `YOUTUBE_OAUTH_TOKEN` (OAuth required for admin send)
 - `KICK_USER_ACCESS_TOKEN` (required for Kick admin send)
 
-## HTTP + SSE API (`:8080`)
+## HTTP + SSE API (`:18080`)
 
 | Method & Path | Description |
 |---|---|
@@ -55,7 +55,7 @@ Loaded via Viper (`mapstructure` tags) from `-config <path>` / `CONFIG_PATH` wit
 | `GET /v1/recordings/{id}` | Fetch recording status and captured messages |
 | `POST /v1/admin/send` | Send message to a platform (`Authorization: Bearer <ADMIN_TOKEN>`, body `{"platform","channel","text"}`) |
 
-## gRPC API (`:9090`, Reflection Enabled)
+## gRPC API (`:19090`, Reflection Enabled)
 
 Defined in [proto/chat/v1/chat.proto](proto/chat/v1/chat.proto) (`chat.v1.ChatGatewayService`):
 

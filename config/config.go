@@ -85,8 +85,8 @@ type KickConfig struct {
 
 func Load(path string) (Config, error) {
 	v := viper.New()
-	v.SetDefault("server.http_addr", ":8080")
-	v.SetDefault("server.grpc_addr", ":9090")
+	v.SetDefault("server.http_addr", ":18080")
+	v.SetDefault("server.grpc_addr", ":19090")
 	v.SetDefault("hub.history_size", 2000)
 	v.SetDefault("emotes.enabled", false)
 	v.SetDefault("emotes.ttl", time.Hour)
