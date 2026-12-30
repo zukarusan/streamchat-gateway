@@ -21,7 +21,9 @@ import (
 	"github.com/zukarusan/streamchat-gateway/adapter/youtube"
 	"github.com/zukarusan/streamchat-gateway/chat"
 	"github.com/zukarusan/streamchat-gateway/config"
+	"github.com/zukarusan/streamchat-gateway/emote"
 	chatv1 "github.com/zukarusan/streamchat-gateway/gen/chat/v1"
+	"github.com/zukarusan/streamchat-gateway/media"
 	"github.com/zukarusan/streamchat-gateway/transport/grpcapi"
 	"github.com/zukarusan/streamchat-gateway/transport/httpapi"
 	"github.com/zukarusan/streamchat-gateway/transport/wsapi"
@@ -109,8 +111,24 @@ func run(cfgPath string, logger *slog.Logger) error {
 
 	go hub.Start(ctx)
 
+	if cfg.Emotes.Enabled {
+		store := emote.NewStore(emote.WithTTL(cfg.Emotes.TTL))
+		go func() {
+			if err := store.RefreshGlobal(ctx); err != nil {
+				logger.Warn("emote catalog refresh partial failure", "err", err)
+			}
+		}()
+	}
+
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/ws", wsapi.New(hub))
+	if cfg.Media.Enabled {
+		signer, err := media.NewSigner([]byte(cfg.Media.Secret))
+		if err != nil {
+			return fmt.Errorf("init media signer: %w", err)
+		}
+		mux.Handle("GET /media", media.Handler(signer, media.WithMaxBytes(cfg.Media.MaxBytes)))
+	}
 	mux.Handle("/", httpapi.New(hub, cfg.Server.AdminToken).Handler())
 
 	httpSrv := &http.Server{
